@@ -1066,12 +1066,13 @@ test("preparing an implementation refuses a specification without tickets and a 
 
 const auditScript = new URL("./app-audit.mjs", import.meta.url).pathname;
 
-test("repeated training audits reuse the same issue even after it is closed", async (t) => {
+async function auditFixture(t) {
   const dir = await mkdtemp(join(tmpdir(), "app-audit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const report = join(dir, "report.json");
   const answer = join(dir, "answer.json");
   const issueStore = join(dir, "issues.json");
+  const fetchMock = join(dir, "fetch.mjs");
   await writeFile(issueStore, "[]");
   await writeFile(
     join(dir, "gh"),
@@ -1083,7 +1084,8 @@ const args = process.argv.slice(2);
 if (args[0] !== "api") process.exit(2);
 if (args.includes("POST")) {
   const data = JSON.parse(readFileSync(0, "utf8"));
-  const issue = { ...data, number: 42, html_url: "https://github.com/o/r/issues/42", state: "open" };
+  const number = Math.max(41, ...issues.map(issue => issue.number)) + 1;
+  const issue = { ...data, number, html_url: "https://github.com/o/r/issues/" + number, state: "open" };
   issues.push(issue);
   writeFileSync(store, JSON.stringify(issues));
   console.log(JSON.stringify(issue));
@@ -1094,6 +1096,14 @@ if (args.includes("POST")) {
 `,
     { mode: 0o755 },
   );
+  await writeFile(
+    fetchMock,
+    `globalThis.fetch = async (url) => {
+  const route = JSON.parse(process.env.APP_RESPONSES)[String(url)];
+  if (!route) throw new Error("Unexpected request: " + url);
+  return new Response(route.body, { status: route.status, headers: { "content-type": route.format } });
+};`,
+  );
   const env = {
     ...process.env,
     PATH: [dir, process.env.PATH].join(delimiter),
@@ -1101,48 +1111,142 @@ if (args.includes("POST")) {
     GITHUB_REPOSITORY: "o/r",
     GITHUB_SERVER_URL: "https://github.com",
     GITHUB_RUN_ID: "1",
-    AUDIT_MODE: "training",
+    APP_URL: "https://calendar.example",
   };
-  const run = (...args) =>
-    execFileSync(process.execPath, [auditScript, ...args], {
-      env,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
-  await writeFile(report, run("collect"));
-  const audit = JSON.parse(readFileSync(report, "utf8"));
-  assert.equal(audit.mode, "training");
+  const run = (vars, ...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, ["--import", fetchMock, auditScript, ...args], {
+        env: { ...env, ...vars },
+        encoding: "utf8",
+        stdio: "pipe",
+      }),
+    );
+
+  return {
+    collect: (mode, responses = {}) =>
+      run(
+        {
+          AUDIT_MODE: mode,
+          APP_RESPONSES: JSON.stringify(
+            Object.fromEntries(
+              Object.entries(responses).map(([route, response]) => [env.APP_URL + route, response]),
+            ),
+          ),
+        },
+        "collect",
+      ),
+    publish: async (audit, findings) => {
+      await writeFile(report, JSON.stringify(audit));
+      await writeFile(answer, JSON.stringify({ summary: "Итог аудита", findings }));
+      return run({}, "publish", report, answer);
+    },
+    store: (issues) => writeFile(issueStore, JSON.stringify(issues)),
+    stored: () => JSON.parse(readFileSync(issueStore, "utf8")),
+  };
+}
+
+test("repeated training audits reuse the same issue even after it is closed", async (t) => {
+  const audit = await auditFixture(t);
+  const report = audit.collect("training");
+  const finding = { id: "training-health", existingIssue: null };
+  const url = "https://github.com/o/r/issues/42";
+  assert.equal(report.mode, "training");
   assert.deepEqual(
-    audit.findings.map((finding) => finding.id),
+    report.findings.map(({ id }) => id),
     ["training-health"],
   );
-  await writeFile(
-    answer,
-    JSON.stringify({
-      summary: "Учебная находка",
-      findings: [{ id: "training-health", existingIssue: null }],
-    }),
-  );
-
-  assert.deepEqual(JSON.parse(run("publish", report, answer)), [
-    {
-      id: "training-health",
-      action: "created",
-      url: "https://github.com/o/r/issues/42",
-    },
+  assert.deepEqual(await audit.publish(report, [finding]), [
+    { id: finding.id, action: "created", url },
   ]);
-  const [created] = JSON.parse(readFileSync(issueStore, "utf8"));
+  const [created] = audit.stored();
   assert.match(created.title, /^\[Учебный аудит\]/);
   assert.match(created.body, /симулирован/i);
-  await writeFile(issueStore, JSON.stringify([{ ...created, state: "closed" }]));
+  await audit.store([{ ...created, state: "closed" }]);
 
-  await writeFile(report, run("collect"));
-  assert.deepEqual(JSON.parse(run("publish", report, answer)), [
-    {
-      id: "training-health",
-      action: "existing",
-      url: "https://github.com/o/r/issues/42",
-    },
+  assert.deepEqual(await audit.publish(audit.collect("training"), [finding]), [
+    { id: finding.id, action: "existing", url },
   ]);
-  assert.equal(JSON.parse(readFileSync(issueStore, "utf8")).length, 1);
+  assert.equal(audit.stored().length, 1);
+});
+
+const healthyApp = {
+  "/health": { status: 200, format: "application/json", body: '{"status":"ok"}' },
+  "/booking": { status: 200, format: "text/html", body: "<html></html>" },
+};
+
+test("a healthy deployed app produces a report for both routes and creates no issues", async (t) => {
+  const audit = await auditFixture(t);
+  const report = audit.collect("live", healthyApp);
+  assert.equal(report.origin, "https://calendar.example");
+  assert.deepEqual(
+    report.checks.map(({ path, ok }) => [path, ok]),
+    [
+      ["/health", true],
+      ["/booking", true],
+    ],
+  );
+  assert.deepEqual(report.findings, []);
+  assert.deepEqual(await audit.publish(report, []), []);
+  assert.deepEqual(audit.stored(), []);
+});
+
+test("an unrelated or training issue cannot suppress a live finding", async (t) => {
+  const audit = await auditFixture(t);
+  const report = audit.collect("live", {
+    "/health": { ...healthyApp["/health"], status: 503 },
+    "/booking": { ...healthyApp["/booking"], format: "application/json" },
+  });
+  assert.deepEqual(
+    report.findings.map(({ id, evidence }) => [id, evidence]),
+    [
+      ["health", "HTTP 503 вместо HTTP 200."],
+      ["booking", "HTTP 200, формат ответа отличается от ожидаемого."],
+    ],
+  );
+  await audit.publish(audit.collect("training"), [{ id: "training-health", existingIssue: null }]);
+  const unrelated = {
+    number: 15,
+    html_url: "https://github.com/o/r/issues/15",
+    title: "В фильтре показываются дни без слотов",
+    body: "",
+  };
+  await audit.store([unrelated, ...audit.stored()]);
+  const publication = await audit.publish(report, [
+    { id: "health", existingIssue: 42 },
+    { id: "booking", existingIssue: 15 },
+  ]);
+  assert.deepEqual(publication, [
+    { id: "health", action: "created", url: "https://github.com/o/r/issues/43" },
+    { id: "booking", action: "created", url: "https://github.com/o/r/issues/44" },
+  ]);
+  assert.equal(audit.stored().length, 4);
+});
+
+test("application audits share daily and manual triggers, permissions and a report artifact", async () => {
+  const workflow = parse(await read(".github/workflows/app-audit.yml"));
+  assert.deepEqual(workflow.on.schedule, [{ cron: "23 6 * * *" }]);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.mode.options, ["live", "training"]);
+  assert.deepEqual(workflow.concurrency, {
+    group: "application-audit",
+    "cancel-in-progress": false,
+  });
+  const job = workflow.jobs.audit;
+  assert.equal(job["timeout-minutes"], 20);
+  assert.deepEqual(job.permissions, { contents: "read", issues: "write" });
+  const [collect, list, agent, publish, upload] = [
+    "Collect the audit report",
+    "Read existing issues",
+    "Ask OpenCode to triage the report",
+    "Publish new findings",
+    "Upload the report and OpenCode output",
+  ].map((name) => job.steps.find((step) => step.name === name));
+  assert.equal(collect.env.APP_URL, "${{ vars.APP_URL }}");
+  assert.match(list.run, /app-audit\.mjs issues > "\$RUNNER_TEMP\/audit-issues\.json"/);
+  assert.match(agent.run, /cat "\$RUNNER_TEMP\/audit-issues\.json"/);
+  assert.match(agent.run, /opencode --standalone run/);
+  assert.equal(agent.env.GH_TOKEN, undefined);
+  assert.equal(publish.env.GH_TOKEN, "${{ github.token }}");
+  assert.match(upload.uses, /^actions\/upload-artifact@/);
+  assert.equal(upload.with.name, "application-audit");
+  assert.match(upload.with.path, /runner\.temp.*\/app-audit$/);
 });

@@ -6,6 +6,7 @@ const checks = [
   { id: "booking", path: "/booking", title: "Недоступна страница бронирования" },
 ];
 const trainingCheck = { ...checks[0], id: "training-health" };
+const trainingPrefix = "[Учебный аудит]";
 const marker = (id) => `<!-- app-audit:${id} -->`;
 const { APP_URL, AUDIT_MODE, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SERVER_URL } = process.env;
 
@@ -74,13 +75,20 @@ function hasMarker(issue, id) {
   return (issue.body ?? "").split(/\r?\n/).includes(marker(id));
 }
 
+function isTrainingIssue(issue) {
+  return issue.title.startsWith(trainingPrefix) || hasMarker(issue, trainingCheck.id);
+}
+
 function issueContext() {
   return listIssues().map((issue) => ({
     number: issue.number,
     title: issue.title,
     state: issue.state,
     auditFindings: [...checks, trainingCheck]
-      .filter((check) => hasMarker(issue, check.id))
+      .filter(
+        (check) =>
+          hasMarker(issue, check.id) && (check.id === trainingCheck.id) === isTrainingIssue(issue),
+      )
       .map((check) => check.id),
   }));
 }
@@ -110,24 +118,24 @@ function publish(report, answer) {
   if (!answer.findings.length) return [];
 
   const issues = listIssues();
-  const decisions = answer.findings.map(({ id, existingIssue }) => {
+  const training = report.mode === "training";
+  return answer.findings.map(({ id, existingIssue }) => {
     const finding = report.findings.find((entry) => entry.id === id);
-    const issueByMarker = issues.find((issue) => hasMarker(issue, id));
-    const suggestedIssue = issues.find((issue) => issue.number === existingIssue);
-    if (
-      !issueByMarker &&
-      existingIssue !== null &&
-      (!suggestedIssue || report.mode === "training")
-    ) {
-      throw new Error(`OpenCode referenced an issue that cannot be linked to ${id}`);
-    }
-    return { finding, previous: issueByMarker ?? suggestedIssue };
-  });
-  return decisions.map(({ finding, previous }) => {
-    if (previous) return { id: finding.id, action: "existing", url: previous.html_url };
+    const title = `${training ? trainingPrefix : "[Аудит]"} ${finding.title}`;
+    const issueByMarker = issues.find(
+      (issue) => isTrainingIssue(issue) === training && hasMarker(issue, id),
+    );
+    const issueByTitle =
+      !training &&
+      issues.find(
+        (issue) =>
+          issue.number === existingIssue &&
+          !isTrainingIssue(issue) &&
+          (issue.title === title || issue.title === finding.title),
+      );
+    const previous = issueByMarker || issueByTitle;
+    if (previous) return { id, action: "existing", url: previous.html_url };
 
-    const training = report.mode === "training";
-    const title = `[${training ? "Учебный аудит" : "Аудит"}] ${finding.title}`;
     const endpoint = training ? finding.path : new URL(finding.path, report.origin).href;
     const runUrl = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
     const body = [
