@@ -206,7 +206,7 @@ test("findings become line comments or body notes and block on major severity", 
 
 test("the review workflow runs on pull_request with limits, cancellation and least privilege", () => {
   assert.deepEqual(Object.keys(workflow.on), ["pull_request"]);
-  assert.equal(job["timeout-minutes"], 15);
+  assert.equal(job["timeout-minutes"], 30);
   assert.equal(workflow.concurrency["cancel-in-progress"], true);
   assert.match(workflow.concurrency.group, /pull_request\.number/);
   assert.deepEqual(workflow.permissions, {});
@@ -230,7 +230,7 @@ test("the run limit step runs the budget script and cannot be bypassed", () => {
   assert.notEqual(job.steps[budget]["continue-on-error"], true);
   assert.equal(job.steps[budget].if, undefined);
   assert.equal(job.steps[model].if, undefined, "a failed budget step must be the only gate");
-  assert.equal(job.steps[model]["timeout-minutes"], 10);
+  assert.equal(job.steps[model]["timeout-minutes"], 25);
 });
 
 test("the model gets REVIEW.md, linked issues and no GitHub token", () => {
