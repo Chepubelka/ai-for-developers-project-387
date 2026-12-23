@@ -32,8 +32,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-    env:
-      AUDIT_DIR: ${{ runner.temp }}/app-audit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,7 +42,9 @@ jobs:
           APP_URL: ${{ vars.APP_URL }}
           AUDIT_MODE: ${{ inputs.mode || 'live' }}
         run: |
+          AUDIT_DIR="$RUNNER_TEMP/app-audit"
           mkdir -p "$AUDIT_DIR"
+          printf 'AUDIT_DIR=%s\n' "$AUDIT_DIR" >> "$GITHUB_ENV"
           node scripts/app-audit.mjs collect > "$AUDIT_DIR/report.json"
 
       - name: Read existing issues
@@ -119,6 +119,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: application-audit
-          path: ${{ env.AUDIT_DIR }}
+          path: ${{ runner.temp }}/app-audit
           retention-days: 30
           if-no-files-found: error
