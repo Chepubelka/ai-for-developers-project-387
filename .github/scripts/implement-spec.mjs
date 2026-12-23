@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   TRUSTED_ASSOCIATIONS,
+  WRITE_PERMISSIONS,
   commitAndPush,
   extractJson,
   assertGitConfigUnchanged,
@@ -16,18 +17,24 @@ import {
 export const RISKS = ["низкий", "средний", "высокий"];
 const BOT = "github-actions[bot]";
 
-export function findApproval(comments, spec) {
+export function approvalCandidates(comments, spec) {
   const line = new RegExp(`^/oc approve #${spec.number}\\s*$`, "m");
+  return comments
+    .filter(
+      (comment) =>
+        comment.user?.type === "User" &&
+        TRUSTED_ASSOCIATIONS.includes(comment.author_association) &&
+        line.test((comment.body ?? "").replace(/\r/g, "")) &&
+        comment.created_at >= spec.created_at,
+    )
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+export function findApproval(comments, spec, permissionOf = () => "write") {
   return (
-    comments
-      .filter(
-        (comment) =>
-          comment.user?.type === "User" &&
-          TRUSTED_ASSOCIATIONS.includes(comment.author_association) &&
-          line.test((comment.body ?? "").replace(/\r/g, "")) &&
-          comment.created_at >= spec.created_at,
-      )
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null
+    approvalCandidates(comments, spec).find((comment) =>
+      WRITE_PERMISSIONS.includes(permissionOf(comment.user.login)),
+    ) ?? null
   );
 }
 
@@ -100,7 +107,12 @@ function prepare(env) {
   const comments = JSON.parse(
     ghApi(["--paginate", "--slurp", `repos/${repository}/issues/${source}/comments?per_page=100`]),
   ).flat();
-  const approval = findApproval(comments, spec);
+  const approval = findApproval(
+    comments,
+    spec,
+    (login) =>
+      JSON.parse(ghApi([`repos/${repository}/collaborators/${login}/permission`])).permission,
+  );
   if (!approval) {
     throw new Error(
       `Refused: no trusted human wrote "/oc approve #${specNumber}" in the source issue after the specification was published`,

@@ -168,7 +168,7 @@ test("the prompt of a line comment carries the file, line and hunk", () => {
 const spec = { number: 11, created_at: "2026-12-23T12:00:00Z" };
 const approval = {
   id: 9,
-  user: { type: "User" },
+  user: { type: "User", login: "owner" },
   author_association: "OWNER",
   body: "Согласовано.\n/oc approve #11\n",
   created_at: "2026-12-23T13:00:00Z",
@@ -192,6 +192,15 @@ test("a specification is implemented only after an explicit human approval of th
     refused({ created_at: "2026-12-23T11:00:00Z" }),
     null,
     "approval older than the specification",
+  );
+  assert.equal(
+    findApproval([approval], spec, () => "read"),
+    null,
+    "a read-only collaborator cannot approve",
+  );
+  assert.equal(
+    findApproval([approval], spec, () => "write"),
+    approval,
   );
   const newer = { ...approval, id: 10, created_at: "2026-12-23T14:00:00Z" };
   assert.equal(findApproval([approval, newer], spec), newer);
@@ -277,7 +286,7 @@ test("the PR agent workflow authorizes first, uses trusted tooling and never tru
   assert.match(run.run, /--agent pr-fix/);
   const push = agent.steps.find((step) => step.name.startsWith("Push the changes"));
   assert.equal(push.env.GH_TOKEN, "${{ secrets.AGENT_GITHUB_TOKEN }}");
-  assert.match(push.run, /git checkout HEAD -- opencode\.json AGENTS\.md docs\/agents/);
+  assert.match(push.run, /restore-instructions/);
   const checkouts = agent.steps.filter((step) => step.uses?.startsWith("actions/checkout"));
   assert.ok(checkouts.every((step) => step.with["persist-credentials"] === false));
 });
@@ -390,8 +399,8 @@ function configSha(cwd) {
     .digest("hex");
 }
 
-function runScript(name, mode, env, { cwd, dir, log }, rules = []) {
-  return spawnSync(process.execPath, [script(name), mode], {
+function runScript(name, mode, env, { cwd, dir, log }, rules = [], extraArgs = []) {
+  return spawnSync(process.execPath, [script(name), mode, ...extraArgs], {
     cwd,
     encoding: "utf8",
     env: {
@@ -575,7 +584,8 @@ test("preparing an implementation refuses a specification without an explicit hu
     body: "x\n[a](https://github.com/o/r/issues/6#issuecomment-8)\n<!-- opencode-spec:6 -->",
   };
   const ticket = { number: 14, title: "T", state: "open", body: "b" };
-  const rules = (comments) => [
+  const rules = (comments, permission = "admin") => [
+    { match: "collaborators/owner/permission", output: JSON.stringify({ permission }) },
     { match: "issues/6/comments", output: JSON.stringify([comments]) },
     { match: "sub_issues", output: JSON.stringify([[ticket]]) },
     { match: "issues/11", output: JSON.stringify(specIssue) },
@@ -757,4 +767,42 @@ test("an answer to a diff line comment goes into its thread, with a fallback to 
   const fallback = await runReviewReply([{ match: "comments/5/replies", fail: true }]);
   assert.equal(fallback.result.status, 0, fallback.result.stderr);
   assert.ok(fallback.calls.some((call) => call.includes("repos/o/r/issues/22/comments")));
+});
+
+test("trusted instructions replace the branch copies for the run and leave no trace in the commit", async () => {
+  const ctx = await setup();
+  await mkdir(join(ctx.work, "docs/agents"), { recursive: true });
+  await writeFile(join(ctx.work, "docs/agents/a.md"), "branch\n");
+  await writeFile(join(ctx.work, "AGENTS.md"), "branch instructions\n");
+  await writeFile(join(ctx.work, "opencode.json"), "{}\n");
+  git(ctx.work, "add", "-A");
+  git(ctx.work, "commit", "-q", "-m", "docs");
+  const trusted = join(ctx.dir, "trusted");
+  await mkdir(join(trusted, "docs/agents"), { recursive: true });
+  await writeFile(join(trusted, "docs/agents/a.md"), "trusted\n");
+  await writeFile(join(trusted, "docs/agents/new.md"), "added on main\n");
+  await writeFile(join(trusted, "AGENTS.md"), "trusted instructions\n");
+  await writeFile(join(trusted, "opencode.json"), '{"trusted":true}\n');
+  const shared = { cwd: ctx.work, dir: ctx.dir, log: ctx.log };
+  const env = { RUNNER_TEMP: ctx.temp };
+  assert.equal(
+    runScript("pr-agent.mjs", "prepare-instructions", env, shared, [], [trusted]).status,
+    0,
+  );
+  assert.equal(await readFile(join(ctx.work, "AGENTS.md"), "utf8"), "trusted instructions\n");
+  assert.equal(await readFile(join(ctx.work, "docs/agents/new.md"), "utf8"), "added on main\n");
+
+  const restored = runScript("pr-agent.mjs", "restore-instructions", env, shared, []);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(git(ctx.work, "status", "--porcelain"), "");
+  assert.equal(await readFile(join(ctx.work, "AGENTS.md"), "utf8"), "branch instructions\n");
+
+  runScript("pr-agent.mjs", "prepare-instructions", env, shared, [], [trusted]);
+  await writeFile(join(ctx.work, "docs/agents/evil.md"), "agent made this\n");
+  runScript("pr-agent.mjs", "restore-instructions", env, shared, []);
+  assert.equal(
+    git(ctx.work, "status", "--porcelain"),
+    "?? docs/agents/evil.md",
+    "a file made by the agent is still reported",
+  );
 });
