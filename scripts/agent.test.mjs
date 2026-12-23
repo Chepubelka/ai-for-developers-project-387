@@ -806,3 +806,77 @@ test("trusted instructions replace the branch copies for the run and leave no tr
     "a file made by the agent is still reported",
   );
 });
+
+const reviewEvent = (overrides = {}) => ({
+  pull_request: { number: 22 },
+  comment: {
+    id: 7,
+    body: "/oc rename it",
+    path: "web/a.tsx",
+    line: 251,
+    diff_hunk: "@@ -1 +1 @@",
+    user: { login: "owner", type: "User" },
+    author_association: "OWNER",
+    ...overrides.comment,
+  },
+  sender: { login: "owner", type: "User" },
+  ...overrides.event,
+});
+
+test("a trusted /oc diff line comment is authorized; untrusted authors and forks are not", () => {
+  const decide = (event, extra = {}) =>
+    decideAuthorization({
+      eventName: "pull_request_review_comment",
+      event,
+      permission: "write",
+      pullRequest: { state: "open", head: { repo: { full_name: "o/r" } } },
+      repository: "o/r",
+      ...extra,
+    });
+  assert.equal(decide(reviewEvent()).allowed, true);
+  assert.match(
+    decide(reviewEvent({ comment: { author_association: "NONE" } })).reason,
+    /not trusted/,
+  );
+  assert.match(decide(reviewEvent(), { permission: "read" }).reason, /write permission/);
+  assert.match(
+    decide(reviewEvent(), {
+      pullRequest: { state: "open", head: { repo: { full_name: "fork/r" } } },
+    }).reason,
+    /fork/,
+  );
+  assert.match(decide(reviewEvent({ comment: { body: "hello" } })).reason, /not a \/oc/);
+});
+
+test("the authorize step handles a diff line comment event end to end", async () => {
+  const ctx = await setup();
+  await writeFile(join(ctx.dir, "event.json"), JSON.stringify(reviewEvent()));
+  const output = join(ctx.dir, "output");
+  await writeFile(output, "");
+  const rules = [
+    { match: "collaborators/owner/permission", output: JSON.stringify({ permission: "maintain" }) },
+    {
+      match: "pulls/22",
+      output: JSON.stringify({
+        state: "open",
+        head: { ref: "feat/x", sha: "abc", repo: { full_name: "o/r" } },
+      }),
+    },
+  ];
+  const result = runScript(
+    "pr-agent.mjs",
+    "authorize",
+    {
+      GITHUB_EVENT_NAME: "pull_request_review_comment",
+      GITHUB_EVENT_PATH: join(ctx.dir, "event.json"),
+      GITHUB_OUTPUT: output,
+    },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+    rules,
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    await readFile(output, "utf8"),
+    "allowed=true\nnumber=22\nhead_ref=feat/x\nhead_sha=abc\n",
+  );
+});
