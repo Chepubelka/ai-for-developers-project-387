@@ -71,6 +71,47 @@ test("a failed scenario, no scenarios or a checkout of another SHA fail the chec
   assert.equal(summarize(report, { ...context, checkedOutSha: "other" }).result, "failed");
 });
 
+test("skipped and fixme scenarios are not counted as passed, a retried scenario is judged by its final result", () => {
+  const withStatus = (status, ok) => ({
+    suites: [{ file: "a.spec.mjs", specs: [{ title: "s", ok, tests: [{ status, results: [] }] }] }],
+  });
+  const skipped = {
+    suites: [
+      {
+        file: "a.spec.mjs",
+        specs: [
+          {
+            title: "skipped",
+            ok: true,
+            tests: [{ status: "skipped", results: [{ status: "skipped" }] }],
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    scenariosOf(skipped).map((s) => s.status),
+    ["skipped"],
+  );
+  assert.equal(summarize(skipped, context).result, "failed");
+  assert.equal(summarize(withStatus("skipped", true), context).result, "failed");
+  const retried = {
+    suites: [
+      {
+        file: "a.spec.mjs",
+        specs: [
+          {
+            title: "flaky",
+            ok: true,
+            tests: [{ status: "flaky", results: [{ status: "failed" }, { status: "passed" }] }],
+          },
+        ],
+      },
+    ],
+  };
+  assert.equal(summarize(retried, context).result, "passed");
+});
+
 test("a Playwright failure or a top-level error fails the check even when listed scenarios passed", () => {
   assert.equal(summarize(report, { ...context, playwrightOutcome: "failure" }).result, "failed");
   assert.equal(summarize(report, { ...context, playwrightOutcome: undefined }).result, "failed");
@@ -152,7 +193,7 @@ import { join } from "node:path";
 const args = process.argv.slice(2);
 if (args[0] === "pr") console.log(process.env.FAKE_HEAD);
 else if (args[0] === "run" && args[1] === "list") {
-  console.log(JSON.stringify(process.env.FAKE_NO_RUN ? [] : [{ databaseId: 5, conclusion: "success", event: "pull_request" }]));
+  console.log(JSON.stringify(process.env.FAKE_NO_RUN ? [] : [{ databaseId: 5, conclusion: process.env.FAKE_CONCLUSION, event: "pull_request" }]));
   if (!args.includes(process.env.FAKE_HEAD)) process.exit(3);
 } else if (args[0] === "run" && args[1] === "download") {
   if (args[args.indexOf("--name") + 1] !== "browser-check-" + process.env.FAKE_HEAD) process.exit(4);
@@ -162,7 +203,7 @@ else if (args[0] === "run" && args[1] === "list") {
 }
 `;
 
-async function runVerify({ head, artifact, noRun = false }) {
+async function runVerify({ head, artifact, noRun = false, conclusion = "success" }) {
   const dir = await mkdtemp(join(tmpdir(), "browser-verify-"));
   await writeFile(join(dir, "gh"), fakeGh);
   await chmod(join(dir, "gh"), 0o755);
@@ -172,6 +213,7 @@ async function runVerify({ head, artifact, noRun = false }) {
       PATH: `${dir}:${process.env.PATH}`,
       FAKE_HEAD: head,
       FAKE_ARTIFACT: JSON.stringify(artifact),
+      FAKE_CONCLUSION: conclusion,
       ...(noRun && { FAKE_NO_RUN: "1" }),
     },
   });
@@ -194,4 +236,12 @@ test("the verify CLI accepts an artifact for the current head and refuses a stal
 
   const failed = await runVerify({ head: "abc", artifact: { ...artifact, result: "failed" } });
   assert.equal(failed.status, 1);
+
+  const cancelled = await runVerify({ head: "abc", artifact, conclusion: "cancelled" });
+  assert.equal(cancelled.status, 1);
+  assert.match(cancelled.stderr, /concluded cancelled/);
+
+  const empty = await runVerify({ head: "abc", artifact: { ...artifact, scenarios: [] } });
+  assert.equal(empty.status, 1);
+  assert.match(empty.stdout, /lists no scenarios/);
 });
