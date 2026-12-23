@@ -236,7 +236,12 @@ test("the run limit step runs the budget script and cannot be bypassed", () => {
 test("the model gets REVIEW.md, linked issues and no GitHub token", () => {
   const model = step(MODEL_STEP);
   assert.equal(model.env.GH_TOKEN, undefined);
-  assert.equal(model["working-directory"], "pr");
+  assert.equal(model["working-directory"], undefined);
+  assert.match(
+    model.run,
+    /^cd "\$TOOLS"$/m,
+    "OpenCode must start in the trusted checkout, not in the PR head",
+  );
   assert.match(model.run, /cat "\$TOOLS\/REVIEW\.md"/);
   assert.match(model.run, /issues\.jsonl/);
   assert.match(model.run, /pr\.diff/);
@@ -253,7 +258,6 @@ test("criteria, config and scripts come from the base branch, not the pull reque
   assert.match(base.with.ref, /pull_request\.base\.sha/);
   assert.equal(base.with.path, "trusted");
   assert.match(step("Select trusted review tooling").run, /REVIEW\.md opencode\.json/);
-  assert.match(step(MODEL_STEP).run, /cp "\$TOOLS\/opencode\.json" opencode\.json/);
   for (const name of [
     "Check the review run limit",
     "Collect the diff and linked issues",
@@ -346,6 +350,95 @@ test("the budget script refuses with a comment, a summary and a failing exit cod
   assert.match(summary, /actions\/runs\/99\/attempts\/1/);
   assert.match(result.stdout, /::error title=Review budget exhausted::2\/2 runs used for abc123/);
   assert.match(calls, /repos\/o\/r\/issues\/7\/comments/);
+});
+
+const fakePostGh = `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const stdin = readFileSync(0, "utf8");
+appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ args, payload: JSON.parse(stdin) }) + "\\n");
+if (process.env.FAKE_GH_REJECT_INLINE && JSON.parse(stdin).comments.length > 0) process.exit(1);
+`;
+
+const reviewDiff = [
+  "diff --git a/web/src/a.tsx b/web/src/a.tsx",
+  "--- a/web/src/a.tsx",
+  "+++ b/web/src/a.tsx",
+  "@@ -1,2 +1,3 @@",
+  " keep",
+  "+new",
+  " tail",
+].join("\n");
+
+async function runPost(findings, { rejectInline = false } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "post-review-"));
+  await writeFile(join(dir, "gh"), fakePostGh);
+  await chmod(join(dir, "gh"), 0o755);
+  await writeFile(
+    join(dir, "opencode-answer.md"),
+    JSON.stringify({ summary: "Итог", spec: "", findings }),
+  );
+  await writeFile(join(dir, "pr.diff"), reviewDiff);
+  const log = join(dir, "gh.log");
+  await writeFile(log, "");
+  const result = spawnSync(
+    process.execPath,
+    [new URL("../.github/scripts/post-review.mjs", import.meta.url).pathname],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        FAKE_GH_LOG: log,
+        ...(rejectInline && { FAKE_GH_REJECT_INLINE: "1" }),
+        RUNNER_TEMP: dir,
+        GITHUB_REPOSITORY: "o/r",
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_RUN_ID: "99",
+        PR_NUMBER: "7",
+        HEAD_SHA: "abc123",
+      },
+    },
+  );
+  const calls = (await readFile(log, "utf8"))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  return { result, calls };
+}
+
+test("a blocking finding is posted as a line comment on the head SHA and fails the check", async () => {
+  const { result, calls } = await runPost([finding({ path: "web/src/a.tsx", line: 2 })]);
+  assert.equal(result.status, 1);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(0, 2), ["api", "repos/o/r/pulls/7/reviews"]);
+  assert.equal(calls[0].payload.commit_id, "abc123");
+  assert.equal(calls[0].payload.event, "COMMENT");
+  assert.deepEqual(
+    calls[0].payload.comments.map((c) => [c.path, c.line, c.side]),
+    [["web/src/a.tsx", 2, "RIGHT"]],
+  );
+  assert.match(result.stdout, /::error title=Independent review::1 blocking/);
+});
+
+test("minor findings and an empty review are posted without failing the check", async () => {
+  const minor = await runPost([finding({ severity: "minor", path: "web/src/a.tsx", line: 2 })]);
+  assert.equal(minor.result.status, 0);
+  assert.equal(minor.calls[0].payload.comments.length, 1);
+  const clean = await runPost([]);
+  assert.equal(clean.result.status, 0);
+  assert.match(clean.calls[0].payload.body, /Блокирующих замечаний нет/);
+});
+
+test("when GitHub rejects line comments the review is reposted with them inside the body", async () => {
+  const { result, calls } = await runPost([finding({ path: "web/src/a.tsx", line: 2 })], {
+    rejectInline: true,
+  });
+  assert.equal(result.status, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].payload.comments.length, 0);
+  assert.match(calls[1].payload.body, /web\/src\/a\.tsx:2/);
+  assert.match(calls[1].payload.body, /Нет теста/);
 });
 
 test("the budget script allows a run below the limit without commenting", async () => {
