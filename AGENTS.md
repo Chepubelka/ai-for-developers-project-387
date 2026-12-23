@@ -10,11 +10,15 @@
 - `mise run check` is the canonical quality gate and the command used by CI. It checks the tool lock, validates hk, regenerates and checks API artifacts, then runs lint, typecheck, tests, and builds.
 - Run lint separately with `mise run lint`. Focused tests include `mise run test:backend`, `mise run test:smoke`, `mise run test:web`, `mise run test:sdk`, and `mise run test:contract`.
 - Run the browser booking flow with `mise run test:e2e` and regenerate API artifacts with `mise run generate`.
+- `mise run test:review` covers the PR review, browser check and agent command workflows and their scripts in `.github/scripts/`.
+- Before merging a medium or high risk PR, run `node .github/scripts/verify-browser-artifact.mjs <PR>`: it compares the browser check artifact SHA with the current PR head.
 - Install local Git hooks with `mise exec -- hk install --mise`.
 
 ## Rules
 - TypeSpec is the API source of truth. Regenerate OpenAPI, the TypeScript SDK, and the Go API with `mise run generate`; do not hand-edit generated files.
 - Leave `.github/workflows/hexlet-check.yml` unchanged; project CI belongs in `.github/workflows/ci.yml`.
+- Every PR follows `.github/pull_request_template.md` (checks, risk, rollback) and is reviewed against `REVIEW.md`. Agents must not edit `.github/`, `opencode.json`, `REVIEW.md`, `AGENTS.md`, `mise.toml` or `hk.pkl`; the merge decision stays with a human.
+- Tests for scripts must run the CLI (with a fake `gh` for network calls), not only pure functions, and a test for a criterion must fail when the behavior is broken.
 - Use Conventional Commits (`feat:`, `fix:`, `docs:`, etc.).
 - Every implementation commit must reference its GitHub issue in the subject, e.g. `feat: create meeting type (#10)`.
 
