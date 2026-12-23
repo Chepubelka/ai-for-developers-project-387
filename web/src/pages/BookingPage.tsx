@@ -23,6 +23,7 @@ export default function BookingPage() {
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [isAvailabilityLoading, setIsAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
+  const [hideEmptyDates, setHideEmptyDates] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<AvailabilitySlot | null>(null);
   const [isBookingFormVisible, setIsBookingFormVisible] = useState(false);
   const [guestName, setGuestName] = useState("");
@@ -69,6 +70,7 @@ export default function BookingPage() {
     let active = true;
     setAvailability(null);
     setAvailabilityError("");
+    setHideEmptyDates(false);
     setSelectedSlot(null);
     setIsBookingFormVisible(false);
     setConfirmation(null);
@@ -139,6 +141,8 @@ export default function BookingPage() {
       setIsBooking(false);
     }
   }
+
+  const datesWithSlots = availability?.dates.filter((date) => date.slots.length > 0) ?? [];
 
   return (
     <SiteFrame>
@@ -242,45 +246,61 @@ export default function BookingPage() {
                   {availabilityError}
                 </p>
               ) : availability ? (
-                availability.dates.some((date) => date.slots.length > 0) ? (
-                  <ul className="space-y-3">
-                    {availability.dates.map((date) => (
-                      <li className="rounded-2xl border border-border bg-card p-5" key={date.date}>
-                        <h3 className="mb-3 font-medium capitalize">
-                          {formatAvailabilityDate(date.date)}
-                        </h3>
-                        {date.slots.length > 0 ? (
-                          <ul className="flex flex-wrap gap-2">
-                            {date.slots.map((slot) => (
-                              <li className="rounded-xl" key={slot.startsAt}>
-                                <button
-                                  aria-pressed={selectedSlot?.startsAt === slot.startsAt}
-                                  className={`rounded-xl px-3 py-2 text-sm font-medium transition ${
-                                    selectedSlot?.startsAt === slot.startsAt
-                                      ? "bg-primary text-primary-foreground"
-                                      : "bg-primary/10 text-primary hover:bg-primary/20"
-                                  }`}
-                                  onClick={() => {
-                                    setSelectedSlot(slot);
-                                    setIsBookingFormVisible(true);
-                                    setBookingError("");
-                                    setBookingFieldErrors({});
-                                  }}
-                                  type="button"
-                                >
-                                  {formatSlotTime(slot.startsAt)} — {formatSlotTime(slot.endsAt)}
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="text-sm text-muted-foreground">
-                            Нет свободных слотов в этот день.
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                datesWithSlots.length > 0 ? (
+                  <>
+                    {datesWithSlots.length < availability.dates.length ? (
+                      <label className="mb-4 flex w-fit cursor-pointer items-center gap-2 text-sm font-medium">
+                        <input
+                          checked={hideEmptyDates}
+                          className="size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                          onChange={(event) => setHideEmptyDates(event.target.checked)}
+                          type="checkbox"
+                        />
+                        Скрывать дни без свободных слотов
+                      </label>
+                    ) : null}
+                    <ul className="space-y-3">
+                      {(hideEmptyDates ? datesWithSlots : availability.dates).map((date) => (
+                        <li
+                          className="rounded-2xl border border-border bg-card p-5"
+                          key={date.date}
+                        >
+                          <h3 className="mb-3 font-medium capitalize">
+                            {formatAvailabilityDate(date.date)}
+                          </h3>
+                          {date.slots.length > 0 ? (
+                            <ul className="flex flex-wrap gap-2">
+                              {date.slots.map((slot) => (
+                                <li className="rounded-xl" key={slot.startsAt}>
+                                  <button
+                                    aria-pressed={selectedSlot?.startsAt === slot.startsAt}
+                                    className={`rounded-xl px-3 py-2 text-sm font-medium transition ${
+                                      selectedSlot?.startsAt === slot.startsAt
+                                        ? "bg-primary text-primary-foreground"
+                                        : "bg-primary/10 text-primary hover:bg-primary/20"
+                                    }`}
+                                    onClick={() => {
+                                      setSelectedSlot(slot);
+                                      setIsBookingFormVisible(true);
+                                      setBookingError("");
+                                      setBookingFieldErrors({});
+                                    }}
+                                    type="button"
+                                  >
+                                    {formatSlotTime(slot.startsAt)} — {formatSlotTime(slot.endsAt)}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">
+                              Нет свободных слотов в этот день.
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 ) : (
                   <p className="rounded-2xl border border-dashed border-border p-5 text-sm text-muted-foreground">
                     На ближайшие 14 дней свободных слотов нет.
