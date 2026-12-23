@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 export const WRITE_PERMISSIONS = ["admin", "maintain", "write"];
@@ -14,6 +17,7 @@ const PROTECTED = [
   /^mise\.(toml|lock)$/,
   /^hk\.pkl$/,
 ];
+export const CONFIG_FILES = /^(opencode\.json|\.opencode\/.*)$/;
 const SPEC_COMMANDS = /^(implement-spec|to-spec|to-tickets|docs)\b/;
 
 export function protectedViolations(paths) {
@@ -67,6 +71,29 @@ export function commandRun(command, args, options = {}) {
 
 export function gh(args, options = {}) {
   return commandRun("gh", args, options);
+}
+
+export function ghApi(args, options = {}) {
+  return gh(["api", ...args], options);
+}
+
+export function filesChangedByPullRequest(repository, number) {
+  return JSON.parse(
+    ghApi(["--paginate", "--slurp", `repos/${repository}/pulls/${number}/files?per_page=100`]),
+  )
+    .flat()
+    .map((file) => file.filename);
+}
+
+export function assertGitConfigUnchanged(env) {
+  const expected = env.GIT_CONFIG_SHA;
+  if (!expected) throw new Error("GIT_CONFIG_SHA is required to detect changes of .git/config");
+  const actual = createHash("sha256")
+    .update(
+      readFileSync(join(commandRun("git", ["rev-parse", "--absolute-git-dir"]).trim(), "config")),
+    )
+    .digest("hex");
+  if (actual !== expected) throw new Error(".git/config changed during the agent run");
 }
 
 export function workingTreePaths() {

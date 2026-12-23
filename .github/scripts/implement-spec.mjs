@@ -5,7 +5,9 @@ import {
   TRUSTED_ASSOCIATIONS,
   commitAndPush,
   extractJson,
+  assertGitConfigUnchanged,
   gh,
+  ghApi,
   protectedViolations,
   workingTreePaths,
 } from "./agent-lib.mjs";
@@ -92,17 +94,17 @@ function prepare(env) {
   const repository = env.GITHUB_REPOSITORY;
   const source = Number(env.ISSUE_NUMBER);
   const specNumber = Number(env.SPEC_NUMBER);
-  const spec = JSON.parse(gh([`repos/${repository}/issues/${specNumber}`]));
+  const spec = JSON.parse(ghApi([`repos/${repository}/issues/${specNumber}`]));
   const specProblem = checkSpecification(spec, source);
   if (specProblem) throw new Error(`Refused: ${specProblem}`);
   const approvalId = findApprovalId(spec.body, repository, source);
   if (!approvalId)
     throw new Error("Refused: the specification links no human approval in the source issue");
-  const approval = JSON.parse(gh([`repos/${repository}/issues/comments/${approvalId}`]));
+  const approval = JSON.parse(ghApi([`repos/${repository}/issues/comments/${approvalId}`]));
   const approvalProblem = checkApproval(approval, source, repository);
   if (approvalProblem) throw new Error(`Refused: ${approvalProblem}`);
   const tickets = JSON.parse(
-    gh([
+    ghApi([
       "--paginate",
       "--slurp",
       `repos/${repository}/issues/${specNumber}/sub_issues?per_page=100`,
@@ -130,6 +132,7 @@ function prepare(env) {
 }
 
 function publish(env) {
+  assertGitConfigUnchanged(env);
   const repository = env.GITHUB_REPOSITORY;
   const context = JSON.parse(readFileSync(join(env.RUNNER_TEMP, "implement-context.json"), "utf8"));
   const answerFile = join(env.RUNNER_TEMP, "opencode-answer.md");

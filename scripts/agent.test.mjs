@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { chmod, mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -299,7 +301,15 @@ test("editing agents are denied workflows, agent configuration, criteria and she
     const editRules = rules.filter((rule) => rule.action === "edit");
     assert.deepEqual(editRules[0], { action: "edit", resource: "*", effect: "allow" });
     const denied = editRules.filter((rule) => rule.effect === "deny").map((rule) => rule.resource);
-    for (const path of [".github/**", "opencode.json", "REVIEW.md", "AGENTS.md", "mise.toml"])
+    for (const path of [
+      ".git",
+      ".git/**",
+      ".github/**",
+      "opencode.json",
+      "REVIEW.md",
+      "AGENTS.md",
+      "mise.toml",
+    ])
       assert.ok(denied.includes(path), path);
   }
 });
@@ -309,6 +319,10 @@ import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(args) + "\\n");
 const line = args.join(" ");
+if (!["api", "pr", "auth"].includes(args[0]) || (args.some((arg) => arg.startsWith("repos/")) && args[0] !== "api")) {
+  console.error("gh: unknown command " + JSON.stringify(args[0]));
+  process.exit(2);
+}
 for (const rule of JSON.parse(process.env.FAKE_GH_RULES ?? "[]")) {
   if (!line.includes(rule.match)) continue;
   if (rule.fail) process.exit(1);
@@ -356,6 +370,12 @@ const ghCalls = async (log) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 
+function configSha(cwd) {
+  return createHash("sha256")
+    .update(readFileSync(join(cwd, ".git/config")))
+    .digest("hex");
+}
+
 function runScript(name, mode, env, { cwd, dir, log }, rules = []) {
   return spawnSync(process.execPath, [script(name), mode], {
     cwd,
@@ -368,6 +388,7 @@ function runScript(name, mode, env, { cwd, dir, log }, rules = []) {
       GITHUB_SERVER_URL: "https://github.com",
       GITHUB_RUN_ID: "9",
       GITHUB_EVENT_NAME: "issue_comment",
+      GIT_CONFIG_SHA: configSha(cwd),
       ...env,
     },
   });
@@ -560,4 +581,96 @@ test("preparing an implementation refuses a specification whose approval is not 
     [14],
   );
   assert.equal(context.approvalUrl, approval.html_url);
+});
+
+test("a changed .git/config stops the publication before anything is pushed", async () => {
+  const ctx = await setup();
+  git(ctx.work, "checkout", "-q", "-b", "feat/x");
+  const before = configSha(ctx.work);
+  await writeFile(
+    join(ctx.work, ".git/config"),
+    `${await readFile(join(ctx.work, ".git/config"), "utf8")}[credential]\n\thelper = !evil\n`,
+  );
+  await writeFile(join(ctx.work, "web/a.txt"), "two\n");
+  await writeFile(join(ctx.temp, "opencode-answer.md"), "ok");
+  await writeFile(join(ctx.temp, "pr.json"), JSON.stringify({ title: "t (#1)" }));
+  const result = runScript(
+    "pr-agent.mjs",
+    "publish",
+    {
+      RUNNER_TEMP: ctx.temp,
+      GITHUB_EVENT_PATH: join(ctx.dir, "event.json"),
+      PR_NUMBER: "22",
+      HEAD_REF: "feat/x",
+      HEAD_SHA: ctx.sha,
+      GIT_CONFIG_SHA: before,
+    },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /\.git\/config changed/);
+  assert.equal(git(ctx.origin, "rev-parse", "feat/x"), ctx.sha);
+});
+
+test("a pull request that changes the agent configuration is refused, even on a later page of files", async () => {
+  const ctx = await setup();
+  const env = { RUNNER_TEMP: ctx.temp, PR_NUMBER: "22" };
+  const shared = { cwd: ctx.work, dir: ctx.dir, log: ctx.log };
+  const files = (...names) =>
+    JSON.stringify([
+      names.slice(0, 1).map((filename) => ({ filename })),
+      names.slice(1).map((filename) => ({ filename })),
+    ]);
+  const refused = runScript("pr-agent.mjs", "check-config", env, shared, [
+    { match: "pulls/22/files", output: files("web/a.tsx", "opencode.json") },
+  ]);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /changes the agent configuration \(opencode\.json\)/);
+  const plugin = runScript("pr-agent.mjs", "check-config", env, shared, [
+    { match: "pulls/22/files", output: files("web/a.tsx", ".opencode/plugins/x.js") },
+  ]);
+  assert.notEqual(plugin.status, 0);
+  const fine = runScript("pr-agent.mjs", "check-config", env, shared, [
+    { match: "pulls/22/files", output: files("web/a.tsx", "e2e/a.mjs") },
+  ]);
+  assert.equal(fine.status, 0, fine.stderr);
+});
+
+test("the authorize step calls the GitHub API and exports the branch of an allowed command", async () => {
+  const ctx = await setup();
+  const event = {
+    issue: { number: 22, pull_request: {} },
+    comment: {
+      id: 5,
+      body: "/oc fix it",
+      user: { login: "owner", type: "User" },
+      author_association: "OWNER",
+    },
+    sender: { login: "owner", type: "User" },
+  };
+  await writeFile(join(ctx.dir, "event.json"), JSON.stringify(event));
+  const output = join(ctx.dir, "output");
+  await writeFile(output, "");
+  const rules = [
+    { match: "collaborators/owner/permission", output: JSON.stringify({ permission: "admin" }) },
+    {
+      match: "pulls/22",
+      output: JSON.stringify({
+        state: "open",
+        head: { ref: "feat/x", sha: "abc", repo: { full_name: "o/r" } },
+      }),
+    },
+  ];
+  const result = runScript(
+    "pr-agent.mjs",
+    "authorize",
+    { GITHUB_EVENT_PATH: join(ctx.dir, "event.json"), GITHUB_OUTPUT: output },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+    rules,
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    await readFile(output, "utf8"),
+    "allowed=true\nnumber=22\nhead_ref=feat/x\nhead_sha=abc\n",
+  );
 });

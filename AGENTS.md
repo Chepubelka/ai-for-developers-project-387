@@ -14,6 +14,10 @@
 - Before merging a medium or high risk PR, run `node .github/scripts/verify-browser-artifact.mjs <PR>`: it compares the browser check artifact SHA with the current PR head.
 - Install local Git hooks with `mise exec -- hk install --mise`.
 
+## Agent commands
+- `/oc <request>` in a PR comment or a diff line comment asks the agent to fix the PR branch (maintainers only, same-repository PRs). `/oc implement-spec #N` in the source issue implements the approved specification `#N` and its tickets and opens a PR.
+- Both agents have no shell and cannot edit `.github/`, `opencode.json`, `REVIEW.md`, `AGENTS.md`, mise files or `hk.pkl`; CI runs the checks on their commits.
+
 ## Rules
 - TypeSpec is the API source of truth. Regenerate OpenAPI, the TypeScript SDK, and the Go API with `mise run generate`; do not hand-edit generated files.
 - Leave `.github/workflows/hexlet-check.yml` unchanged; project CI belongs in `.github/workflows/ci.yml`.

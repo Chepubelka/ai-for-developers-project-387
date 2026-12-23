@@ -6,7 +6,11 @@ import {
   WRITE_PERMISSIONS,
   commitAndPush,
   conventionalSubject,
+  CONFIG_FILES,
+  assertGitConfigUnchanged,
+  filesChangedByPullRequest,
   gh,
+  ghApi,
   parsePullRequestCommand,
   protectedViolations,
   workingTreePaths,
@@ -59,10 +63,10 @@ function authorize(env) {
   const number = event.pull_request?.number ?? event.issue?.number;
   const repository = env.GITHUB_REPOSITORY;
   const permission = event.sender
-    ? JSON.parse(gh([`repos/${repository}/collaborators/${event.sender.login}/permission`]))
+    ? JSON.parse(ghApi([`repos/${repository}/collaborators/${event.sender.login}/permission`]))
         .permission
     : "none";
-  const pullRequest = JSON.parse(gh([`repos/${repository}/pulls/${number}`]));
+  const pullRequest = JSON.parse(ghApi([`repos/${repository}/pulls/${number}`]));
   const verdict = decideAuthorization({
     eventName: env.GITHUB_EVENT_NAME,
     event,
@@ -100,7 +104,8 @@ function reply(env, event, body) {
   const inThread = [
     `repos/${repository}/pulls/${env.PR_NUMBER}/comments/${event.comment.id}/replies`,
   ];
-  const post = (args) => gh([...args, "--method", "POST", "--raw-field", `body=${body}`], options);
+  const post = (args) =>
+    ghApi([...args, "--method", "POST", "--raw-field", `body=${body}`], options);
   if (commentKind(env.GITHUB_EVENT_NAME) !== "review") return post(issueComment);
   try {
     post(inThread);
@@ -109,7 +114,19 @@ function reply(env, event, body) {
   }
 }
 
+function checkConfig(env) {
+  const changed = filesChangedByPullRequest(env.GITHUB_REPOSITORY, env.PR_NUMBER).filter((file) =>
+    CONFIG_FILES.test(file),
+  );
+  if (changed.length > 0) {
+    throw new Error(
+      `The pull request changes the agent configuration (${changed.join(", ")}); a human must handle it.`,
+    );
+  }
+}
+
 function publish(env) {
+  assertGitConfigUnchanged(env);
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
   const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
   const answer = readFileSync(join(env.RUNNER_TEMP, "opencode-answer.md"), "utf8");
@@ -146,8 +163,8 @@ function publish(env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const modes = { authorize, prompt, publish };
+  const modes = { authorize, prompt, publish, "check-config": checkConfig };
   const mode = modes[process.argv[2]];
-  if (!mode) throw new Error("Usage: pr-agent.mjs authorize|prompt|publish");
+  if (!mode) throw new Error("Usage: pr-agent.mjs authorize|prompt|check-config|publish");
   mode(process.env);
 }
