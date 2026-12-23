@@ -59,14 +59,19 @@ export function replyBody({ answer, sha, runUrl }) {
   return parts.join("\n\n");
 }
 
+function permissionOf(repository, login) {
+  try {
+    return JSON.parse(ghApi([`repos/${repository}/collaborators/${login}/permission`])).permission;
+  } catch {
+    return "none";
+  }
+}
+
 function authorize(env) {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
   const number = event.pull_request?.number ?? event.issue?.number;
   const repository = env.GITHUB_REPOSITORY;
-  const permission = event.sender
-    ? JSON.parse(ghApi([`repos/${repository}/collaborators/${event.sender.login}/permission`]))
-        .permission
-    : "none";
+  const permission = event.sender ? permissionOf(repository, event.sender.login) : "none";
   const pullRequest = JSON.parse(ghApi([`repos/${repository}/pulls/${number}`]));
   const verdict = decideAuthorization({
     eventName: env.GITHUB_EVENT_NAME,
@@ -135,7 +140,19 @@ function prepareInstructions(env, [trusted]) {
   writeFileSync(join(env.RUNNER_TEMP, "trusted-extra.json"), JSON.stringify(extras));
 }
 
-function restoreInstructions(env) {
+function differs(a, b) {
+  try {
+    commandRun("diff", ["-rq", a, b], { stdio: "ignore" });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function restoreInstructions(env, [trusted]) {
+  const touched = [...INSTRUCTION_FILES, INSTRUCTION_DIR].filter((path) =>
+    differs(path, join(trusted, path)),
+  );
   for (const path of [...INSTRUCTION_FILES, INSTRUCTION_DIR]) {
     try {
       commandRun("git", ["checkout", "HEAD", "--", path], { stdio: "ignore" });
@@ -147,6 +164,9 @@ function restoreInstructions(env) {
     readFileSync(join(env.RUNNER_TEMP, "trusted-extra.json"), "utf8"),
   )) {
     rmSync(extra, { force: true });
+  }
+  if (touched.length > 0) {
+    throw new Error(`The agent tried to change protected instruction files: ${touched.join(", ")}`);
   }
 }
 
