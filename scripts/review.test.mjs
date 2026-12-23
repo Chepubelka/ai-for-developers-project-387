@@ -477,10 +477,15 @@ test("REVIEW.md defines calendar criteria and the response format the poster exp
   }
 });
 
-test("release-please opens its PR with the agent token so required checks run on it", async () => {
+test("release-please requires the agent token and never falls back to GITHUB_TOKEN", async () => {
   const release = parse(await read(".github/workflows/release-please.yml"));
-  const action = release.jobs.release.steps.find((step) =>
-    step.uses?.startsWith("googleapis/release-please-action"),
+  const steps = release.jobs.release.steps;
+  const guard = steps.find((step) => step.name === "Require the agent token");
+  const action = steps.find((step) => step.uses?.startsWith("googleapis/release-please-action"));
+  assert.ok(
+    steps.indexOf(guard) < steps.indexOf(action),
+    "the guard must run before release-please",
   );
-  assert.match(action.with.token, /secrets\.AGENT_GITHUB_TOKEN \|\| secrets\.GITHUB_TOKEN/);
+  assert.match(guard.run, /-z "\$AGENT_GITHUB_TOKEN"[\s\S]*exit 1/);
+  assert.equal(action.with.token, "${{ secrets.AGENT_GITHUB_TOKEN }}");
 });

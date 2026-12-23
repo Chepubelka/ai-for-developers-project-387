@@ -23,9 +23,17 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      - name: Require the agent token
+        env:
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+        run: |
+          if [[ -z "$AGENT_GITHUB_TOKEN" ]]; then
+            echo '::error::Set the AGENT_GITHUB_TOKEN repository secret: a release PR created with GITHUB_TOKEN does not run the required checks.'
+            exit 1
+          fi
       - uses: googleapis/release-please-action@v4
         with:
-          token: ${{ secrets.AGENT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.AGENT_GITHUB_TOKEN }}
           target-branch: main
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
