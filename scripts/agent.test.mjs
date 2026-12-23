@@ -260,6 +260,26 @@ test("the implementation PR body follows the template and closes the specificati
 
 const job = (workflow, name) => workflow.jobs[name];
 
+test("OpenCode workflows select the repository model with a free default", async () => {
+  const modelSetting = "${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}";
+  const invocations = [
+    ["app-audit.yml", "audit", "Ask OpenCode to triage the report"],
+    ["opencode.yml", "agent", "Run OpenCode"],
+    ["opencode-pr-agent.yml", "agent", "Run the agent"],
+    ["opencode-review.yml", "review", "Run independent review"],
+  ];
+  for (const [file, jobName, stepName] of invocations) {
+    const workflow = parse(await read(`.github/workflows/${file}`));
+    const selectedJob = job(workflow, jobName);
+    const step = selectedJob.steps.find((candidate) => candidate.name === stepName);
+    assert.ok(step, `${file}: missing ${stepName}`);
+    const model =
+      step.env?.OPENCODE_MODEL ?? selectedJob.env?.OPENCODE_MODEL ?? workflow.env?.OPENCODE_MODEL;
+    assert.equal(model, modelSetting, file);
+    assert.match(step.run, /opencode --standalone run --model "\$OPENCODE_MODEL"/, file);
+  }
+});
+
 test("the PR agent workflow authorizes first, uses trusted tooling and never trusts the PR configuration", () => {
   assert.deepEqual(Object.keys(prAgent.on).toSorted(), [
     "issue_comment",

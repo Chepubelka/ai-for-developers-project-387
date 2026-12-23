@@ -118,7 +118,7 @@ Git-хуки hk устанавливаются в текущем клоне ко
 - `OPENCODE_API_KEY` — API-ключ OpenCode Console для вызова модели. Если секрет отсутствует, для бесплатных моделей OpenCode доступна публичная квота Console.
 - `AGENT_GITHUB_TOKEN` — fine-grained PAT только для этого репозитория с правом **Read and write** для **Contents** и **Pull requests**. Воркфлоу использует его при создании ветки и PR. Чтение задачи, публикация комментариев, спецификаций и тикетов идут через `GITHUB_TOKEN`.
 
-Чтобы сменить модель для агента issues, авторевью и аудита приложения, задайте переменную `OPENCODE_MODEL` в **Settings → Secrets and variables → Actions → Variables**. Укажите идентификатор в формате `provider/model`, например `opencode/hy4-flash-free`. Проверьте новую модель на запуске GitHub Actions. У бесплатных моделей есть лимиты запросов.
+Чтобы сменить модель для агента issues, агента правок PR, авторевью и аудита приложения, задайте переменную `OPENCODE_MODEL` в **Settings → Secrets and variables → Actions → Variables**. Укажите идентификатор в формате `provider/model`, например `opencode/hy4-flash-free`. Проверьте новую модель на запуске GitHub Actions. У бесплатных моделей есть лимиты запросов.
 
 Проверка доступа ограничена двумя минутами, задание агента — 30 минутами, а вызов OpenCode — 20 минутами. Комментарий со ссылкой на прогон появляется в issue, а журнал доступен на вкладке [Actions](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/opencode.yml).
 

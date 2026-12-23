@@ -14,7 +14,7 @@ defaults:
     shell: bash
 
 env:
-  OPENCODE_MODEL: opencode/deepseek-v4.1-flash-free
+  OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
 
 jobs:
   authorize:
