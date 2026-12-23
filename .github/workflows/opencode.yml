@@ -47,6 +47,10 @@ jobs:
       mode: ${{ steps.command.outputs.mode }}
       spec: ${{ steps.command.outputs.spec }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - name: Verify command and repository access
         id: command
         env:
@@ -63,9 +67,8 @@ jobs:
               '/oc docs '*) mode=docs; [[ ${command#'/oc docs '} =~ [^[:space:]] ]] || exit 0 ;;
               '/oc to-spec') mode=to-spec ;;
               '/oc implement-spec #'*)
-                [[ $command =~ ^/oc\ implement-spec\ \#([1-9][0-9]*)$ ]] || exit 0
+                spec=$(node .github/scripts/implement-spec.mjs parse "$command") || exit 0
                 mode=implement-spec
-                spec=${BASH_REMATCH[1]}
                 ;;
               '/oc to-tickets #'*)
                 [[ $command =~ ^/oc\ to-tickets\ \#([1-9][0-9]*)$ ]] || exit 0
