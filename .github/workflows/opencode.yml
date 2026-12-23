@@ -101,8 +101,7 @@ jobs:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           if [[ -z "$OPENCODE_API_KEY" ]]; then
-            echo '::error::Set the OPENCODE_API_KEY repository secret.'
-            exit 1
+            echo 'Using public access to the configured OpenCode free model.'
           fi
           opencode --version
           command=$(jq -r '.comment.body | gsub("\r"; "")' "$GITHUB_EVENT_PATH")
