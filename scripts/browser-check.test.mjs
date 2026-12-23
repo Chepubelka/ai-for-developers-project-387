@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 import {
@@ -35,6 +38,7 @@ const report = {
 const context = {
   headSha: "abc",
   checkedOutSha: "abc",
+  playwrightOutcome: "success",
   runUrl: "https://example.test/run",
   generatedAt: "now",
 };
@@ -67,6 +71,15 @@ test("a failed scenario, no scenarios or a checkout of another SHA fail the chec
   assert.equal(summarize(report, { ...context, checkedOutSha: "other" }).result, "failed");
 });
 
+test("a Playwright failure or a top-level error fails the check even when listed scenarios passed", () => {
+  assert.equal(summarize(report, { ...context, playwrightOutcome: "failure" }).result, "failed");
+  assert.equal(summarize(report, { ...context, playwrightOutcome: undefined }).result, "failed");
+  assert.equal(
+    summarize({ ...report, errors: [{ message: "worker crashed" }] }, context).result,
+    "failed",
+  );
+});
+
 test("verification accepts only a passed artifact for the current head", () => {
   const artifact = summarize(report, context);
   assert.equal(verifyArtifact(artifact, "abc").ok, true);
@@ -90,6 +103,95 @@ test("the workflow tests the exact head SHA and publishes a SHA-named artifact e
   assert.equal(upload.if, "always()");
   const scenarios = job.steps.find((step) => step.id === "scenarios");
   assert.equal(scenarios["continue-on-error"], true);
-  const report = job.steps.find((step) => step.name === "Write the browser check artifact");
-  assert.match(report.run, /browser-check-report\.mjs/);
+  const reporting = job.steps.find((step) => step.name === "Write the browser check artifact");
+  assert.match(reporting.run, /"\$REPORT_SCRIPT"/);
+  assert.equal(reporting.env.PLAYWRIGHT_OUTCOME, "${{ steps.scenarios.outcome }}");
+});
+
+test("the reporting script comes from the base branch with a warned fallback", () => {
+  const base = job.steps.find((step) => step.with?.path === "trusted");
+  assert.match(base.with.ref, /pull_request\.base\.sha/);
+  const select = job.steps.find((step) => step.run?.includes("REPORT_SCRIPT="));
+  assert.match(select.run, /trusted\/\.github\/scripts\/browser-check-report\.mjs/);
+  assert.match(select.run, /::warning::/);
+});
+
+const script = (path) => new URL(`../.github/scripts/${path}`, import.meta.url).pathname;
+
+test("the report CLI writes the artifact and exits with the verdict", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "browser-report-"));
+  await writeFile(join(dir, "playwright.json"), JSON.stringify(report));
+  const env = {
+    HEAD_SHA: "abc",
+    CHECKED_OUT_SHA: "abc",
+    PLAYWRIGHT_OUTCOME: "success",
+    GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_REPOSITORY: "o/r",
+    GITHUB_RUN_ID: "5",
+  };
+  const run = (extra) =>
+    spawnSync(
+      process.execPath,
+      [script("browser-check-report.mjs"), join(dir, "playwright.json"), join(dir, "out.json")],
+      {
+        encoding: "utf8",
+        env: { ...env, ...extra },
+      },
+    );
+  assert.equal(run({}).status, 0);
+  const artifact = JSON.parse(await readFile(join(dir, "out.json"), "utf8"));
+  assert.equal(artifact.result, "passed");
+  assert.equal(artifact.runUrl, "https://github.com/o/r/actions/runs/5");
+  assert.equal(run({ PLAYWRIGHT_OUTCOME: "failure" }).status, 1);
+  assert.equal(JSON.parse(await readFile(join(dir, "out.json"), "utf8")).result, "failed");
+});
+
+const fakeGh = `#!/usr/bin/env node
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+if (args[0] === "pr") console.log(process.env.FAKE_HEAD);
+else if (args[0] === "run" && args[1] === "list") {
+  console.log(JSON.stringify(process.env.FAKE_NO_RUN ? [] : [{ databaseId: 5, conclusion: "success", event: "pull_request" }]));
+  if (!args.includes(process.env.FAKE_HEAD)) process.exit(3);
+} else if (args[0] === "run" && args[1] === "download") {
+  if (args[args.indexOf("--name") + 1] !== "browser-check-" + process.env.FAKE_HEAD) process.exit(4);
+  const dir = args[args.indexOf("--dir") + 1];
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "browser-check.json"), process.env.FAKE_ARTIFACT);
+}
+`;
+
+async function runVerify({ head, artifact, noRun = false }) {
+  const dir = await mkdtemp(join(tmpdir(), "browser-verify-"));
+  await writeFile(join(dir, "gh"), fakeGh);
+  await chmod(join(dir, "gh"), 0o755);
+  return spawnSync(process.execPath, [script("verify-browser-artifact.mjs"), "21"], {
+    encoding: "utf8",
+    env: {
+      PATH: `${dir}:${process.env.PATH}`,
+      FAKE_HEAD: head,
+      FAKE_ARTIFACT: JSON.stringify(artifact),
+      ...(noRun && { FAKE_NO_RUN: "1" }),
+    },
+  });
+}
+
+test("the verify CLI accepts an artifact for the current head and refuses a stale or missing one", async () => {
+  const artifact = summarize(report, context);
+  const ok = await runVerify({ head: "abc", artifact });
+  assert.equal(ok.status, 0);
+  assert.match(ok.stdout, /OK: Browser check passed 2 scenario\(s\) on abc/);
+  assert.match(ok.stdout, /https:\/\/example\.test\/run/);
+
+  const stale = await runVerify({ head: "def", artifact });
+  assert.equal(stale.status, 1);
+  assert.match(stale.stdout, /FAIL: Artifact SHA abc is not the current head def/);
+
+  const missing = await runVerify({ head: "abc", artifact, noRun: true });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /No browser check run found for head abc/);
+
+  const failed = await runVerify({ head: "abc", artifact: { ...artifact, result: "failed" } });
+  assert.equal(failed.status, 1);
 });
