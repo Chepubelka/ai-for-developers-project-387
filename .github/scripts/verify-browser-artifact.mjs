@@ -39,6 +39,12 @@ function main([pullRequest]) {
     console.error(`No browser check run found for head ${headSha}`);
     return 1;
   }
+  if (runs[0].conclusion !== "success") {
+    console.error(
+      `Browser check run ${runs[0].databaseId} for head ${headSha} concluded ${runs[0].conclusion || "unfinished"}`,
+    );
+    return 1;
+  }
   const directory = mkdtempSync(join(tmpdir(), "browser-check-"));
   gh([
     "run",

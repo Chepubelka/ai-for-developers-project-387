@@ -5,12 +5,12 @@ export function scenariosOf(report) {
   const found = [];
   const visit = (suite, file) => {
     for (const spec of suite.specs ?? []) {
-      const results = spec.tests?.flatMap((test) => test.results ?? []) ?? [];
-      found.push({
-        file: spec.file ?? file,
-        title: spec.title,
-        status: spec.ok ? "passed" : (results.at(-1)?.status ?? "failed"),
-      });
+      const finals = (spec.tests ?? []).map((test) => test.results?.at(-1)?.status ?? test.status);
+      const status =
+        finals.length > 0 && finals.every((value) => value === "passed")
+          ? "passed"
+          : (finals.find((value) => value !== "passed") ?? "failed");
+      found.push({ file: spec.file ?? file, title: spec.title, status });
     }
     for (const child of suite.suites ?? []) visit(child, child.file ?? file);
   };
@@ -51,6 +51,9 @@ export function verifyArtifact(artifact, currentHeadSha) {
       ok: false,
       reason: `Checked out ${artifact.checkedOutSha}, not the head ${artifact.headSha}`,
     };
+  }
+  if (!Array.isArray(artifact.scenarios) || artifact.scenarios.length === 0) {
+    return { ok: false, reason: "Browser check artifact lists no scenarios" };
   }
   if (artifact.result !== "passed")
     return { ok: false, reason: `Browser check result is ${artifact.result}` };
