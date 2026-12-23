@@ -6,6 +6,7 @@ import {
   commitAndPush,
   extractJson,
   assertGitConfigUnchanged,
+  parseImplementCommand,
   gh,
   ghApi,
   protectedViolations,
@@ -197,9 +198,15 @@ function publish(env) {
   appendFileSync(env.GITHUB_OUTPUT, `url=${pr}\n`);
 }
 
+function parse(env, [command]) {
+  const parsed = parseImplementCommand(command);
+  if (!parsed) process.exit(1);
+  console.log(parsed.spec);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const modes = { prepare, publish };
+  const modes = { prepare, publish, parse };
   const mode = modes[process.argv[2]];
-  if (!mode) throw new Error("Usage: implement-spec.mjs prepare|publish");
-  mode(process.env);
+  if (!mode) throw new Error("Usage: implement-spec.mjs prepare|publish|parse");
+  mode(process.env, process.argv.slice(3));
 }

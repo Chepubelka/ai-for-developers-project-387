@@ -276,8 +276,15 @@ test("the PR agent workflow authorizes first, uses trusted tooling and never tru
 });
 
 test("the issue agent implements only through verified commands and the implementation profile", () => {
-  const authorize = job(issueAgent, "authorize").steps[0].run;
-  assert.match(authorize, /implement-spec #'\*\)/);
+  const authorize = job(issueAgent, "authorize").steps.find((step) => step.id === "command").run;
+  assert.match(
+    authorize,
+    /spec=\$\(node \.github\/scripts\/implement-spec\.mjs parse "\$command"\) \|\| exit 0/,
+  );
+  assert.ok(
+    !/implement-spec\\ /.test(authorize),
+    "the command must be parsed by the script, not by a second shell regex",
+  );
   const agent = job(issueAgent, "agent");
   const names = agent.steps.map((step) => step.name);
   assert.ok(
@@ -673,4 +680,58 @@ test("the authorize step calls the GitHub API and exports the branch of an allow
     await readFile(output, "utf8"),
     "allowed=true\nnumber=22\nhead_ref=feat/x\nhead_sha=abc\n",
   );
+});
+
+test("the implement-spec command parser accepts one exact shape and prints the specification number", () => {
+  const parse = (command) =>
+    spawnSync(process.execPath, [script("implement-spec.mjs"), "parse", command], {
+      encoding: "utf8",
+    });
+  assert.deepEqual(
+    [parse("/oc implement-spec #11").status, parse("/oc implement-spec #11").stdout],
+    [0, "11\n"],
+  );
+  for (const command of [
+    "/oc implement-spec #0",
+    "/oc implement-spec #11 now",
+    "/oc implement-spec 11",
+    "/oc implement-spec",
+    "/oc  implement-spec #11",
+  ]) {
+    assert.equal(parse(command).status, 1, command);
+  }
+});
+
+async function runReviewReply(rules) {
+  const ctx = await setup();
+  git(ctx.work, "checkout", "-q", "-b", "feat/x");
+  await writeFile(join(ctx.work, "web/a.txt"), "two\n");
+  await writeFile(join(ctx.temp, "opencode-answer.md"), "Исправил.");
+  await writeFile(join(ctx.temp, "pr.json"), JSON.stringify({ title: "feat: x (#11)" }));
+  const result = runScript(
+    "pr-agent.mjs",
+    "publish",
+    {
+      RUNNER_TEMP: ctx.temp,
+      GITHUB_EVENT_NAME: "pull_request_review_comment",
+      GITHUB_EVENT_PATH: join(ctx.dir, "event.json"),
+      PR_NUMBER: "22",
+      HEAD_REF: "feat/x",
+      HEAD_SHA: ctx.sha,
+    },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+    rules,
+  );
+  return { result, calls: (await ghCalls(ctx.log)).map((call) => call.join(" ")) };
+}
+
+test("an answer to a diff line comment goes into its thread, with a fallback to the discussion", async () => {
+  const thread = await runReviewReply([]);
+  assert.equal(thread.result.status, 0, thread.result.stderr);
+  assert.ok(thread.calls.some((call) => call.includes("repos/o/r/pulls/22/comments/5/replies")));
+  assert.ok(!thread.calls.some((call) => call.includes("issues/22/comments")));
+
+  const fallback = await runReviewReply([{ match: "comments/5/replies", fail: true }]);
+  assert.equal(fallback.result.status, 0, fallback.result.stderr);
+  assert.ok(fallback.calls.some((call) => call.includes("repos/o/r/issues/22/comments")));
 });
