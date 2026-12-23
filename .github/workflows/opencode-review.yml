@@ -24,7 +24,7 @@ jobs:
       !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
@@ -83,7 +83,7 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/opencode/bin" >> "$GITHUB_PATH"
 
       - name: Run independent review
-        timeout-minutes: 10
+        timeout-minutes: 25
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
