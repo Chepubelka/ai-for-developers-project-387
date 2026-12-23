@@ -60,10 +60,10 @@ def validate_tickets(tickets):
     for index, ticket in enumerate(tickets, start=1):
         validate_issue(ticket)
         blockers = ticket.get("blocked_by")
-        if not isinstance(blockers, list) or any(
-            type(blocker) is not int or not 1 <= blocker < index for blocker in blockers
-        ):
-            raise ValueError(f"Ticket {index} must reference earlier blockers only")
+        if not isinstance(blockers, list):
+            raise ValueError(f"Ticket {index}: blocked_by must be an array, got {type(blockers).__name__}")
+        if any(type(blocker) is not int or not 1 <= blocker < index for blocker in blockers):
+            raise ValueError(f"Ticket {index}: blocked_by must contain only integers from 1 to {index - 1}")
 
 
 def publish(issue, marker, introduction, parent, prepared, children):
