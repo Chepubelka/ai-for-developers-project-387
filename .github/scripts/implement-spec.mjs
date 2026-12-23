@@ -107,12 +107,14 @@ function prepare(env) {
   const comments = JSON.parse(
     ghApi(["--paginate", "--slurp", `repos/${repository}/issues/${source}/comments?per_page=100`]),
   ).flat();
-  const approval = findApproval(
-    comments,
-    spec,
-    (login) =>
-      JSON.parse(ghApi([`repos/${repository}/collaborators/${login}/permission`])).permission,
-  );
+  const approval = findApproval(comments, spec, (login) => {
+    try {
+      return JSON.parse(ghApi([`repos/${repository}/collaborators/${login}/permission`]))
+        .permission;
+    } catch {
+      return "none";
+    }
+  });
   if (!approval) {
     throw new Error(
       `Refused: no trusted human wrote "/oc approve #${specNumber}" in the source issue after the specification was published`,

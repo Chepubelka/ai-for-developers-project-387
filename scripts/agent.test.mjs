@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { chmod, mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -792,14 +792,14 @@ test("trusted instructions replace the branch copies for the run and leave no tr
   assert.equal(await readFile(join(ctx.work, "AGENTS.md"), "utf8"), "trusted instructions\n");
   assert.equal(await readFile(join(ctx.work, "docs/agents/new.md"), "utf8"), "added on main\n");
 
-  const restored = runScript("pr-agent.mjs", "restore-instructions", env, shared, []);
+  const restored = runScript("pr-agent.mjs", "restore-instructions", env, shared, [], [trusted]);
   assert.equal(restored.status, 0, restored.stderr);
   assert.equal(git(ctx.work, "status", "--porcelain"), "");
   assert.equal(await readFile(join(ctx.work, "AGENTS.md"), "utf8"), "branch instructions\n");
 
   runScript("pr-agent.mjs", "prepare-instructions", env, shared, [], [trusted]);
   await writeFile(join(ctx.work, "docs/agents/evil.md"), "agent made this\n");
-  runScript("pr-agent.mjs", "restore-instructions", env, shared, []);
+  runScript("pr-agent.mjs", "restore-instructions", env, shared, [], [trusted]);
   assert.equal(
     git(ctx.work, "status", "--porcelain"),
     "?? docs/agents/evil.md",
@@ -879,4 +879,110 @@ test("the authorize step handles a diff line comment event end to end", async ()
     await readFile(output, "utf8"),
     "allowed=true\nnumber=22\nhead_ref=feat/x\nhead_sha=abc\n",
   );
+});
+
+async function runAuthorize(event, rules) {
+  const ctx = await setup();
+  await writeFile(join(ctx.dir, "event.json"), JSON.stringify(event));
+  const output = join(ctx.dir, "output");
+  await writeFile(output, "");
+  const result = runScript(
+    "pr-agent.mjs",
+    "authorize",
+    { GITHUB_EVENT_PATH: join(ctx.dir, "event.json"), GITHUB_OUTPUT: output },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+    rules,
+  );
+  return { result, output: await readFile(output, "utf8") };
+}
+
+const authorizeRules = (overrides = {}) => [
+  {
+    match: "collaborators/owner/permission",
+    output: JSON.stringify({ permission: "admin" }),
+    ...overrides.permission,
+  },
+  {
+    match: "pulls/22",
+    output: JSON.stringify({
+      state: "open",
+      head: { ref: "feat/x", sha: "abc", repo: { full_name: "o/r" } },
+      ...overrides.pull,
+    }),
+  },
+];
+const issueEvent = (overrides = {}) => ({
+  issue: { number: 22, pull_request: {} },
+  comment: {
+    id: 5,
+    body: "/oc fix it",
+    user: { login: "owner", type: "User" },
+    author_association: "OWNER",
+    ...overrides.comment,
+  },
+  sender: { login: "owner", type: "User", ...overrides.sender },
+});
+
+test("the authorize step refuses bots, untrusted authors, forks, closed PRs and unknown collaborators without failing", async () => {
+  const cases = [
+    ["a bot sender", issueEvent({ sender: { login: "x[bot]", type: "Bot" } }), authorizeRules()],
+    [
+      "an untrusted author",
+      issueEvent({ comment: { author_association: "NONE" } }),
+      authorizeRules(),
+    ],
+    [
+      "a fork",
+      issueEvent(),
+      authorizeRules({ pull: { head: { ref: "f", sha: "a", repo: { full_name: "fork/r" } } } }),
+    ],
+    ["a closed pull request", issueEvent(), authorizeRules({ pull: { state: "closed" } })],
+    [
+      "a user unknown to the repository (404)",
+      issueEvent(),
+      authorizeRules({ permission: { fail: true } }),
+    ],
+  ];
+  for (const [name, event, rules] of cases) {
+    const { result, output } = await runAuthorize(event, rules);
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    assert.equal(output, "allowed=false\n", name);
+  }
+});
+
+test("preparing an implementation refuses a specification without tickets and a 404 approver", async () => {
+  const ctx = await setup();
+  const specIssue = {
+    number: 11,
+    title: "Spec",
+    created_at: "2026-12-23T12:00:00Z",
+    user: { login: "github-actions[bot]" },
+    body: "x\n<!-- opencode-spec:6 -->",
+  };
+  const env = { RUNNER_TEMP: ctx.temp, ISSUE_NUMBER: "6", SPEC_NUMBER: "11" };
+  const shared = { cwd: ctx.work, dir: ctx.dir, log: ctx.log };
+  const rules = (tickets, permission) => [
+    { match: "collaborators/owner/permission", ...permission },
+    { match: "issues/6/comments", output: JSON.stringify([[approval]]) },
+    { match: "sub_issues", output: JSON.stringify([tickets]) },
+    { match: "issues/11", output: JSON.stringify(specIssue) },
+  ];
+  const noTickets = runScript(
+    "implement-spec.mjs",
+    "prepare",
+    env,
+    shared,
+    rules([], { output: JSON.stringify({ permission: "admin" }) }),
+  );
+  assert.notEqual(noTickets.status, 0);
+  assert.match(noTickets.stderr, /has no tickets/);
+  const unknown = runScript(
+    "implement-spec.mjs",
+    "prepare",
+    env,
+    shared,
+    rules([{ number: 14 }], { fail: true }),
+  );
+  assert.notEqual(unknown.status, 0);
+  assert.match(unknown.stderr, /no trusted human wrote/);
 });

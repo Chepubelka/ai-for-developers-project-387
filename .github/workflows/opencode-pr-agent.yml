@@ -138,7 +138,7 @@ jobs:
             echo '::error::Set the AGENT_GITHUB_TOKEN repository secret.'
             exit 1
           fi
-          node ../trusted/.github/scripts/pr-agent.mjs restore-instructions
+          node ../trusted/.github/scripts/pr-agent.mjs restore-instructions ../trusted
           node ../trusted/.github/scripts/pr-agent.mjs publish
 
       - name: Report a failed run
