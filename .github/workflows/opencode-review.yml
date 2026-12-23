@@ -35,36 +35,47 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       HEAD_REF: ${{ github.event.pull_request.head.ref }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
           persist-credentials: false
+
+      - name: Check out the base branch tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Select trusted review tooling
+        run: |
+          tools="$GITHUB_WORKSPACE/trusted"
+          for file in REVIEW.md opencode.json .github/scripts/review-budget.mjs .github/scripts/collect-context.mjs .github/scripts/post-review.mjs; do
+            if [[ ! -f "$tools/$file" ]]; then
+              echo "::warning::The base branch has no $file yet; using the pull request copy until the tooling reaches the base branch."
+              tools="$GITHUB_WORKSPACE/pr"
+              break
+            fi
+          done
+          if [[ "$tools" == "$GITHUB_WORKSPACE/trusted" ]] && ! grep -q '"pr-review"' "$tools/opencode.json"; then
+            echo "::warning::The base opencode.json has no pr-review profile yet; using the pull request copy."
+            tools="$GITHUB_WORKSPACE/pr"
+          fi
+          printf 'TOOLS=%s\n' "$tools" >> "$GITHUB_ENV"
 
       - name: Check the review run limit
         id: budget
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW_RUN_LIMIT: ${{ vars.REVIEW_RUN_LIMIT }}
-        run: node .github/scripts/review-budget.mjs
+        run: node "$TOOLS/.github/scripts/review-budget.mjs"
 
       - name: Collect the diff and linked issues
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          pr="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
-          gh api "$pr" --jq '{number, title, body, base: .base.ref, head_sha: .head.sha}' > "$RUNNER_TEMP/pr.json"
-          test "$(jq -r .head_sha "$RUNNER_TEMP/pr.json")" == "$HEAD_SHA"
-          gh api -H 'Accept: application/vnd.github.diff' "$pr" > "$RUNNER_TEMP/pr.diff"
-          {
-            jq -r '.title, (.body // "")' "$RUNNER_TEMP/pr.json"
-            gh api --paginate "$pr/commits?per_page=100" --jq '.[].commit.message'
-          } | grep -oE '#[0-9]+' | tr -d '#' | sort -un | grep -vx "$PR_NUMBER" | head -8 > "$RUNNER_TEMP/refs.txt" || true
-          : > "$RUNNER_TEMP/issues.jsonl"
-          while read -r number; do
-            gh api "repos/$GITHUB_REPOSITORY/issues/$number" \
-              --jq 'select(.pull_request == null) | {number, title, state, body: ((.body // "")[0:20000])}' \
-              >> "$RUNNER_TEMP/issues.jsonl" || true
-          done < "$RUNNER_TEMP/refs.txt"
+        run: node "$TOOLS/.github/scripts/collect-context.mjs"
 
       - name: Install OpenCode
         run: |
@@ -73,9 +84,13 @@ jobs:
 
       - name: Run independent review
         timeout-minutes: 10
+        working-directory: pr
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
+          if [[ "$TOOLS" != "$GITHUB_WORKSPACE/pr" ]]; then
+            cp "$TOOLS/opencode.json" opencode.json
+          fi
           {
             cat <<'EOF'
           Вы независимый ревьюер pull request. Вы не писали этот код и не можете менять репозиторий.
@@ -86,7 +101,7 @@ jobs:
 
           ## REVIEW.md
           EOF
-            cat REVIEW.md
+            cat "$TOOLS/REVIEW.md"
             printf '\n## Pull request (JSON)\n'
             cat "$RUNNER_TEMP/pr.json"
             printf '\n## Связанные issues: исходное обращение, спецификация и тикеты (JSON Lines)\n'
@@ -115,4 +130,4 @@ jobs:
             echo "::notice::Head moved to $current; the review of $HEAD_SHA is stale and was not published."
             exit 0
           fi
-          node .github/scripts/post-review.mjs
+          node "$TOOLS/.github/scripts/post-review.mjs"

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 import {
@@ -11,6 +14,7 @@ import {
   parseLimit,
   usedModel,
 } from "../.github/scripts/review-budget.mjs";
+import { issueRecord, linkedIssueNumbers } from "../.github/scripts/collect-context.mjs";
 import { buildReview, parseAnswer, reviewableLines } from "../.github/scripts/post-review.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
@@ -215,16 +219,140 @@ test("the review workflow runs on pull_request with limits, cancellation and lea
   assert.match(job.if, /head\.repo\.full_name == github\.repository/);
 });
 
-test("the run limit is checked before the model is called and the model gets no GitHub token", () => {
-  const names = job.steps.map((step) => step.name);
+const step = (name) => job.steps.find((candidate) => candidate.name === name);
+
+test("the run limit step runs the budget script and cannot be bypassed", () => {
+  const names = job.steps.map((candidate) => candidate.name);
   const budget = names.indexOf("Check the review run limit");
   const model = names.indexOf(MODEL_STEP);
   assert.ok(budget >= 0 && model > budget, "the budget step must precede the model step");
+  assert.match(job.steps[budget].run, /review-budget\.mjs/);
+  assert.notEqual(job.steps[budget]["continue-on-error"], true);
+  assert.equal(job.steps[budget].if, undefined);
   assert.equal(job.steps[model].if, undefined, "a failed budget step must be the only gate");
   assert.equal(job.steps[model]["timeout-minutes"], 10);
-  assert.equal(job.steps[model].env.GH_TOKEN, undefined);
-  assert.match(job.steps[model].run, /cat REVIEW\.md/);
-  assert.match(job.steps[model].run, /--agent pr-review/);
+});
+
+test("the model gets REVIEW.md, linked issues and no GitHub token", () => {
+  const model = step(MODEL_STEP);
+  assert.equal(model.env.GH_TOKEN, undefined);
+  assert.equal(model["working-directory"], "pr");
+  assert.match(model.run, /cat "\$TOOLS\/REVIEW\.md"/);
+  assert.match(model.run, /issues\.jsonl/);
+  assert.match(model.run, /pr\.diff/);
+  assert.match(model.run, /--agent pr-review/);
+  assert.match(step("Collect the diff and linked issues").run, /collect-context\.mjs/);
+  assert.match(step("Publish the review").run, /post-review\.mjs/);
+});
+
+test("criteria, config and scripts come from the base branch, not the pull request", () => {
+  const [head, base] = job.steps.filter((candidate) =>
+    candidate.uses?.startsWith("actions/checkout"),
+  );
+  assert.match(head.with.ref, /pull_request\.head\.sha/);
+  assert.match(base.with.ref, /pull_request\.base\.sha/);
+  assert.equal(base.with.path, "trusted");
+  assert.match(step("Select trusted review tooling").run, /REVIEW\.md opencode\.json/);
+  assert.match(step(MODEL_STEP).run, /cp "\$TOOLS\/opencode\.json" opencode\.json/);
+  for (const name of [
+    "Check the review run limit",
+    "Collect the diff and linked issues",
+    "Publish the review",
+  ]) {
+    assert.match(step(name).run, /"\$TOOLS\/\.github\/scripts\//, name);
+  }
+});
+
+test("linked issues are found in the title, body and commits without the PR itself", () => {
+  const texts = [
+    "feat: hide days (#11)",
+    "Refs #6\nCloses #14\nCloses #15, #11",
+    "test: more (#15) #18 #1a",
+  ];
+  assert.deepEqual(linkedIssueNumbers(texts, 18), [6, 11, 14, 15]);
+  assert.deepEqual(linkedIssueNumbers(texts, 18, 2), [6, 11]);
+  assert.deepEqual(linkedIssueNumbers(["no references"], 18), []);
+});
+
+test("pull requests are not treated as issues and long bodies are cut", () => {
+  assert.equal(issueRecord({ number: 3, title: "PR", pull_request: {} }), null);
+  const record = issueRecord({ number: 11, title: "Spec", state: "open", body: "x".repeat(30000) });
+  assert.equal(record.body.length, 20000);
+  assert.equal(issueRecord({ number: 12, title: "Empty", state: "open", body: null }).body, "");
+});
+
+const fakeGh = `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(args) + "\\n");
+const path = args.find((arg) => arg.startsWith("repos/"));
+const model = { name: "Run independent review", status: "completed", conclusion: "success" };
+if (path.includes("/runs?")) {
+  const runs = [1, 2].map((id) => ({ id, run_attempt: 1, pull_requests: [{ number: 7 }] }));
+  console.log(JSON.stringify([{ workflow_runs: runs }]));
+} else if (path.includes("/jobs")) {
+  console.log(JSON.stringify([{ jobs: [{ steps: [model] }] }]));
+}
+`;
+
+async function runBudget(limit) {
+  const dir = await mkdtemp(join(tmpdir(), "review-budget-"));
+  await writeFile(join(dir, "gh"), fakeGh);
+  await chmod(join(dir, "gh"), 0o755);
+  const files = {
+    out: join(dir, "output"),
+    summary: join(dir, "summary"),
+    log: join(dir, "gh.log"),
+  };
+  await Promise.all(Object.values(files).map((file) => writeFile(file, "")));
+  const result = spawnSync(
+    process.execPath,
+    [new URL("../.github/scripts/review-budget.mjs", import.meta.url).pathname],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        FAKE_GH_LOG: files.log,
+        GITHUB_REPOSITORY: "o/r",
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_RUN_ID: "99",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_WORKFLOW_REF: "o/r/.github/workflows/opencode-review.yml@refs/pull/7/merge",
+        GITHUB_OUTPUT: files.out,
+        GITHUB_STEP_SUMMARY: files.summary,
+        PR_NUMBER: "7",
+        HEAD_SHA: "abc123",
+        HEAD_REF: "feat/x",
+        REVIEW_RUN_LIMIT: limit,
+      },
+    },
+  );
+  const read = (file) => readFile(file, "utf8");
+  return {
+    result,
+    output: await read(files.out),
+    summary: await read(files.summary),
+    calls: await read(files.log),
+  };
+}
+
+test("the budget script refuses with a comment, a summary and a failing exit code once the limit is used", async () => {
+  const { result, output, summary, calls } = await runBudget("2");
+  assert.equal(result.status, 1);
+  assert.match(output, /allowed=false/);
+  assert.match(output, /used=2/);
+  assert.match(summary, /Лимит авторевью исчерпан/);
+  assert.match(summary, /abc123/);
+  assert.match(summary, /actions\/runs\/99\/attempts\/1/);
+  assert.match(result.stdout, /::error title=Review budget exhausted::2\/2 runs used for abc123/);
+  assert.match(calls, /repos\/o\/r\/issues\/7\/comments/);
+});
+
+test("the budget script allows a run below the limit without commenting", async () => {
+  const { result, output, calls } = await runBudget("3");
+  assert.equal(result.status, 0);
+  assert.match(output, /allowed=true/);
+  assert.doesNotMatch(calls, /comments/);
 });
 
 test("the reviewer profile is read-only", async () => {
