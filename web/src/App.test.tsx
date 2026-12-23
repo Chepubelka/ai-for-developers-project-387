@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { getAvailability } from "./availability-api";
 import { createBooking, listUpcomingBookings } from "./bookings-api";
+import type { AvailabilityResponse } from "./client";
 import { createMeetingType, listMeetingTypes } from "./meeting-types-api";
 
 vi.mock("./meeting-types-api", () => ({
@@ -465,6 +466,11 @@ describe("App", () => {
 
 describe("Booking availability filter", () => {
   const filterLabel = "Скрывать дни без свободных слотов";
+  const emptyAvailabilityMessage = "На ближайшие 14 дней свободных слотов нет.";
+  const datesWithoutSlots = [
+    { date: "2026-12-23", slots: [] },
+    { date: "2026-12-24", slots: [] },
+  ];
   const mixedAvailability = {
     timeZone: "Europe/Moscow",
     dates: [
@@ -491,6 +497,89 @@ describe("Booking availability filter", () => {
     ]);
     vi.mocked(getAvailability).mockResolvedValue(mixedAvailability);
     window.history.replaceState({}, "", "/booking?meetingTypeId=intro-call");
+  });
+
+  it.each([
+    { label: "there are no dates", dates: [] },
+    { label: "every date has no slots", dates: datesWithoutSlots },
+  ])("shows the same 14-day empty state when $label", async ({ dates }) => {
+    vi.mocked(getAvailability).mockResolvedValue({ timeZone: "Europe/Moscow", dates });
+
+    render(<App />);
+
+    expect(await screen.findByText(emptyAvailabilityMessage)).toBeTruthy();
+    const availability = within(screen.getByRole("region", { name: "Доступные слоты" }));
+    expect(availability.queryByRole("heading", { level: 3 })).toBeNull();
+    expect(availability.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("shows an error when availability cannot be loaded", async () => {
+    vi.mocked(getAvailability).mockRejectedValueOnce(new Error("network unavailable"));
+
+    render(<App />);
+
+    const availability = within(await screen.findByRole("region", { name: "Доступные слоты" }));
+    expect((await availability.findByRole("alert")).textContent).toBe(
+      "Не удалось загрузить свободные слоты. Попробуйте обновить страницу.",
+    );
+    expect(availability.queryByText(emptyAvailabilityMessage)).toBeNull();
+  });
+
+  async function submitUnavailableSlot(refreshedDates: AvailabilityResponse["dates"]) {
+    vi.mocked(getAvailability)
+      .mockResolvedValueOnce(mixedAvailability)
+      .mockResolvedValueOnce({ timeZone: "Europe/Moscow", dates: refreshedDates });
+    vi.mocked(createBooking).mockRejectedValue({
+      code: "slot_unavailable",
+      message: "Это время уже занято. Обновите список слотов и выберите другое время.",
+    });
+
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: filterLabel }));
+    fireEvent.click(screen.getByRole("button", { name: "09:00 — 09:30" }));
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Елена" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "elena@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить запись" }));
+  }
+
+  function expectBookingFormPreserved() {
+    expect(screen.getByRole("alert").textContent).toContain("Это время уже занято.");
+    expect(screen.getByText("Выберите время из обновлённого списка слотов.")).toBeTruthy();
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Подтвердить запись" });
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("Елена");
+    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("elena@example.com");
+  }
+
+  it("keeps the filter and guest details when a slot conflict refreshes mixed availability", async () => {
+    await submitUnavailableSlot([
+      { date: "2026-12-23", slots: [] },
+      {
+        date: "2026-12-24",
+        slots: [{ startsAt: "2026-12-24T10:00:00+03:00", endsAt: "2026-12-24T10:30:00+03:00" }],
+      },
+    ]);
+
+    const availability = within(screen.getByRole("region", { name: "Доступные слоты" }));
+    expect(await availability.findByRole("button", { name: "10:00 — 10:30" })).toBeTruthy();
+    expect(availability.getByRole("checkbox", { name: filterLabel, checked: true })).toBeTruthy();
+    const visibleDates = availability.getAllByRole("heading", { level: 3 });
+    expect(visibleDates.map((heading) => heading.textContent)).toEqual(["четверг, 24 декабря"]);
+    expect(screen.getByText("Тип встречи «Знакомство» выбран.")).toBeTruthy();
+    expect(vi.mocked(getAvailability).mock.calls).toEqual([["intro-call"], ["intro-call"]]);
+    expectBookingFormPreserved();
+  });
+
+  it("shows the 14-day empty state when a slot conflict leaves no free slots", async () => {
+    await submitUnavailableSlot(datesWithoutSlots);
+
+    const availability = within(screen.getByRole("region", { name: "Доступные слоты" }));
+    expect(await availability.findByText(emptyAvailabilityMessage)).toBeTruthy();
+    expect(availability.queryByRole("list")).toBeNull();
+    expect(availability.queryByRole("checkbox")).toBeNull();
+    expect(vi.mocked(getAvailability).mock.calls).toEqual([["intro-call"], ["intro-call"]]);
+    expectBookingFormPreserved();
   });
 
   it("hides every empty date and restores the original order without reloading slots", async () => {
