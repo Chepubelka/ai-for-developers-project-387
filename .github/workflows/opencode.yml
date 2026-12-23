@@ -14,7 +14,7 @@ defaults:
     shell: bash
 
 env:
-  OPENCODE_MODEL: opencode/deepseek-v4.1-flash-free
+  OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
 
 jobs:
   authorize:
@@ -171,7 +171,7 @@ jobs:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           if [[ -z "$OPENCODE_API_KEY" ]]; then
-            echo 'Using public access to the configured OpenCode free model.'
+            echo 'OPENCODE_API_KEY is not configured. Using OpenCode without a Console API key.'
           fi
           opencode --version
           command=$(jq -r '(.comment.body // "") | gsub("\r"; "")' "$GITHUB_EVENT_PATH")
