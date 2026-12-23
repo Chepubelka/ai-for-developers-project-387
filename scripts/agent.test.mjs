@@ -18,9 +18,8 @@ import {
 } from "../.github/scripts/agent-lib.mjs";
 import {
   buildBody,
-  checkApproval,
   checkSpecification,
-  findApprovalId,
+  findApproval,
   parseAnswer,
   requireDeliverable,
 } from "../.github/scripts/implement-spec.mjs";
@@ -51,12 +50,13 @@ test("protected paths cover workflows, agent config, criteria and tooling", () =
     "opencode.json",
     "REVIEW.md",
     "AGENTS.md",
+    "docs/agents/domain.md",
     "mise.toml",
     ".opencode/skills/x",
     "web/src/a.tsx",
     "e2e/a.spec.mjs",
   ];
-  assert.deepEqual(protectedViolations(paths), paths.slice(0, 6));
+  assert.deepEqual(protectedViolations(paths), paths.slice(0, 7));
 });
 
 test("git status output is parsed with renames and without restored skills", () => {
@@ -165,33 +165,37 @@ test("the prompt of a line comment carries the file, line and hunk", () => {
   );
 });
 
+const spec = { number: 11, created_at: "2026-12-23T12:00:00Z" };
 const approval = {
-  issue_url: "https://api.github.com/repos/o/r/issues/6",
+  id: 9,
   user: { type: "User" },
   author_association: "OWNER",
+  body: "Согласовано.\n/oc approve #11\n",
+  created_at: "2026-12-23T13:00:00Z",
   html_url: "https://github.com/o/r/issues/6#issuecomment-9",
 };
 
-test("a specification is implemented only with a human approval from the source issue", () => {
-  const body =
-    "Спецификация\n[Согласование](https://github.com/o/r/issues/6#issuecomment-9)\n<!-- opencode-spec:6 -->\n";
-  assert.equal(findApprovalId(body, "o/r", 6), "9");
-  assert.equal(findApprovalId(body, "o/r", 7), null);
-  assert.equal(findApprovalId("no link", "o/r", 6), null);
-  assert.equal(checkApproval(approval, 6, "o/r"), null);
-  assert.match(
-    checkApproval({ ...approval, user: { type: "Bot" } }, 6, "o/r"),
-    /not written by a human/,
+test("a specification is implemented only after an explicit human approval of that specification", () => {
+  assert.equal(findApproval([approval], spec), approval);
+  const refused = (override) => findApproval([{ ...approval, ...override }], spec);
+  assert.equal(
+    refused({ body: "Спецификацию #11 тоже посмотрю" }),
+    null,
+    "a random comment is not an approval",
   );
-  assert.match(checkApproval({ ...approval, author_association: "NONE" }, 6, "o/r"), /not trusted/);
-  assert.match(
-    checkApproval(
-      { ...approval, issue_url: "https://api.github.com/repos/o/r/issues/7" },
-      6,
-      "o/r",
-    ),
-    /not in the source issue/,
+  assert.equal(refused({ body: "/oc to-spec" }), null);
+  assert.equal(refused({ body: "/oc approve #12" }), null, "approval of another specification");
+  assert.equal(refused({ body: "/oc approve #111" }), null);
+  assert.equal(refused({ user: { type: "Bot" } }), null);
+  assert.equal(refused({ author_association: "NONE" }), null);
+  assert.equal(
+    refused({ created_at: "2026-12-23T11:00:00Z" }),
+    null,
+    "approval older than the specification",
   );
+  const newer = { ...approval, id: 10, created_at: "2026-12-23T14:00:00Z" };
+  assert.equal(findApproval([approval, newer], spec), newer);
+  const body = "Спецификация\n<!-- opencode-spec:6 -->\n";
   assert.equal(checkSpecification({ user: { login: "github-actions[bot]" }, body }, 6), null);
   assert.match(
     checkSpecification({ user: { login: "someone" }, body }, 6),
@@ -263,14 +267,17 @@ test("the PR agent workflow authorizes first, uses trusted tooling and never tru
   assert.equal(agent["timeout-minutes"], 20);
   assert.equal(agent.concurrency["cancel-in-progress"], false);
   const names = agent.steps.map((step) => step.name);
-  assert.ok(names.indexOf("Use the trusted agent configuration") < names.indexOf("Run the agent"));
+  assert.ok(
+    names.indexOf("Use the trusted agent configuration and instructions") <
+      names.indexOf("Run the agent"),
+  );
   const run = agent.steps.find((step) => step.name === "Run the agent");
   assert.equal(run["working-directory"], "pr");
   assert.equal(run.env.GH_TOKEN, undefined);
   assert.match(run.run, /--agent pr-fix/);
   const push = agent.steps.find((step) => step.name.startsWith("Push the changes"));
   assert.equal(push.env.GH_TOKEN, "${{ secrets.AGENT_GITHUB_TOKEN }}");
-  assert.match(push.run, /git checkout HEAD -- opencode\.json/);
+  assert.match(push.run, /git checkout HEAD -- opencode\.json AGENTS\.md docs\/agents/);
   const checkouts = agent.steps.filter((step) => step.uses?.startsWith("actions/checkout"));
   assert.ok(checkouts.every((step) => step.with["persist-credentials"] === false));
 });
@@ -558,29 +565,39 @@ test("an implementation that edits protected files or nothing opens no PR", asyn
   assert.match(await readFile(join(none.ctx.temp, "opencode-answer.md"), "utf8"), /PR не создан/);
 });
 
-test("preparing an implementation refuses a specification whose approval is not human", async () => {
+test("preparing an implementation refuses a specification without an explicit human approval", async () => {
   const ctx = await setup();
-  const spec = {
+  const specIssue = {
     number: 11,
     title: "Spec",
+    created_at: "2026-12-23T12:00:00Z",
     user: { login: "github-actions[bot]" },
-    body: "x\n[a](https://github.com/o/r/issues/6#issuecomment-9)\n<!-- opencode-spec:6 -->",
+    body: "x\n[a](https://github.com/o/r/issues/6#issuecomment-8)\n<!-- opencode-spec:6 -->",
   };
   const ticket = { number: 14, title: "T", state: "open", body: "b" };
-  const rules = (approvalUser) => [
-    {
-      match: "issues/comments/9",
-      output: JSON.stringify({ ...approval, user: { type: approvalUser } }),
-    },
+  const rules = (comments) => [
+    { match: "issues/6/comments", output: JSON.stringify([comments]) },
     { match: "sub_issues", output: JSON.stringify([[ticket]]) },
-    { match: "issues/11", output: JSON.stringify(spec) },
+    { match: "issues/11", output: JSON.stringify(specIssue) },
   ];
   const env = { RUNNER_TEMP: ctx.temp, ISSUE_NUMBER: "6", SPEC_NUMBER: "11" };
   const shared = { cwd: ctx.work, dir: ctx.dir, log: ctx.log };
-  const refused = runScript("implement-spec.mjs", "prepare", env, shared, rules("Bot"));
+  const linkedOnly = {
+    ...approval,
+    id: 8,
+    body: "/oc to-spec",
+    html_url: "https://github.com/o/r/issues/6#issuecomment-8",
+  };
+  const refused = runScript("implement-spec.mjs", "prepare", env, shared, rules([linkedOnly]));
   assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /not written by a human/);
-  const accepted = runScript("implement-spec.mjs", "prepare", env, shared, rules("User"));
+  assert.match(refused.stderr, /no trusted human wrote "\/oc approve #11"/);
+  const accepted = runScript(
+    "implement-spec.mjs",
+    "prepare",
+    env,
+    shared,
+    rules([linkedOnly, approval]),
+  );
   assert.equal(accepted.status, 0, accepted.stderr);
   const context = JSON.parse(await readFile(join(ctx.temp, "implement-context.json"), "utf8"));
   assert.deepEqual(
@@ -637,6 +654,12 @@ test("a pull request that changes the agent configuration is refused, even on a 
     { match: "pulls/22/files", output: files("web/a.tsx", ".opencode/plugins/x.js") },
   ]);
   assert.notEqual(plugin.status, 0);
+  for (const name of ["AGENTS.md", "docs/agents/domain.md"]) {
+    const instructions = runScript("pr-agent.mjs", "check-config", env, shared, [
+      { match: "pulls/22/files", output: files("web/a.tsx", name) },
+    ]);
+    assert.notEqual(instructions.status, 0, name);
+  }
   const fine = runScript("pr-agent.mjs", "check-config", env, shared, [
     { match: "pulls/22/files", output: files("web/a.tsx", "e2e/a.mjs") },
   ]);

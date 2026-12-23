@@ -14,10 +14,11 @@ const PROTECTED = [
   /^opencode\.json$/,
   /^REVIEW\.md$/,
   /^AGENTS\.md$/,
+  /^docs\/agents\//,
   /^mise\.(toml|lock)$/,
   /^hk\.pkl$/,
 ];
-export const CONFIG_FILES = /^(opencode\.json|\.opencode\/.*)$/;
+export const CONFIG_FILES = /^(opencode\.json|AGENTS\.md|\.opencode\/.*|docs\/agents\/.*)$/;
 const SPEC_COMMANDS = /^(implement-spec|to-spec|to-tickets|docs)\b/;
 
 export function protectedViolations(paths) {

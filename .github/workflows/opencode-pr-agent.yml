@@ -73,12 +73,15 @@ jobs:
           path: pr
           persist-credentials: false
 
-      - name: Use the trusted agent configuration
+      - name: Use the trusted agent configuration and instructions
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node trusted/.github/scripts/pr-agent.mjs check-config
           cp trusted/opencode.json pr/opencode.json
+          cp trusted/AGENTS.md pr/AGENTS.md
+          rm -rf pr/docs/agents
+          cp -R trusted/docs/agents pr/docs/agents
 
       - name: Collect the diff and linked issues
         env:
@@ -137,7 +140,7 @@ jobs:
             echo '::error::Set the AGENT_GITHUB_TOKEN repository secret.'
             exit 1
           fi
-          git checkout HEAD -- opencode.json
+          git checkout HEAD -- opencode.json AGENTS.md docs/agents
           node ../trusted/.github/scripts/pr-agent.mjs publish
 
       - name: Report a failed run
