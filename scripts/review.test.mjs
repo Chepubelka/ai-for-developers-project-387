@@ -476,3 +476,11 @@ test("REVIEW.md defines calendar criteria and the response format the poster exp
     assert.ok(criteria.includes(phrase), phrase);
   }
 });
+
+test("release-please opens its PR with the agent token so required checks run on it", async () => {
+  const release = parse(await read(".github/workflows/release-please.yml"));
+  const action = release.jobs.release.steps.find((step) =>
+    step.uses?.startsWith("googleapis/release-please-action"),
+  );
+  assert.match(action.with.token, /secrets\.AGENT_GITHUB_TOKEN \|\| secrets\.GITHUB_TOKEN/);
+});
