@@ -15,7 +15,7 @@
 - Install local Git hooks with `mise exec -- hk install --mise`.
 
 ## Agent commands
-- `/oc <request>` in a PR comment or a diff line comment asks the agent to fix the PR branch (maintainers only, same-repository PRs). `/oc implement-spec #N` in the source issue implements the approved specification `#N` and its tickets and opens a PR.
+- `/oc <request>` in a PR comment or a diff line comment asks the agent to fix the PR branch (maintainers only, same-repository PRs). `/oc implement-spec #N` in the source issue implements the approved specification `#N` and its tickets and opens a PR; it needs a trusted human's `/oc approve #N` comment in the source issue.
 - Both agents have no shell and cannot edit `.github/`, `opencode.json`, `REVIEW.md`, `AGENTS.md`, mise files or `hk.pkl`; CI runs the checks on their commits.
 
 ## Rules

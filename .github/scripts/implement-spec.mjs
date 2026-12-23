@@ -16,20 +16,19 @@ import {
 export const RISKS = ["низкий", "средний", "высокий"];
 const BOT = "github-actions[bot]";
 
-export function findApprovalId(body, repository, source) {
-  const pattern = new RegExp(
-    `https://github\\.com/${repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/issues/${source}#issuecomment-(\\d+)`,
+export function findApproval(comments, spec) {
+  const line = new RegExp(`^/oc approve #${spec.number}\\s*$`, "m");
+  return (
+    comments
+      .filter(
+        (comment) =>
+          comment.user?.type === "User" &&
+          TRUSTED_ASSOCIATIONS.includes(comment.author_association) &&
+          line.test((comment.body ?? "").replace(/\r/g, "")) &&
+          comment.created_at >= spec.created_at,
+      )
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null
   );
-  return pattern.exec(body ?? "")?.[1] ?? null;
-}
-
-export function checkApproval(comment, source, repository) {
-  if (!comment.issue_url?.endsWith(`/repos/${repository}/issues/${source}`))
-    return "the approval is not in the source issue";
-  if (comment.user?.type !== "User") return "the approval was not written by a human";
-  if (!TRUSTED_ASSOCIATIONS.includes(comment.author_association))
-    return "the approval author is not trusted";
-  return null;
 }
 
 export function checkSpecification(spec, source) {
@@ -98,12 +97,15 @@ function prepare(env) {
   const spec = JSON.parse(ghApi([`repos/${repository}/issues/${specNumber}`]));
   const specProblem = checkSpecification(spec, source);
   if (specProblem) throw new Error(`Refused: ${specProblem}`);
-  const approvalId = findApprovalId(spec.body, repository, source);
-  if (!approvalId)
-    throw new Error("Refused: the specification links no human approval in the source issue");
-  const approval = JSON.parse(ghApi([`repos/${repository}/issues/comments/${approvalId}`]));
-  const approvalProblem = checkApproval(approval, source, repository);
-  if (approvalProblem) throw new Error(`Refused: ${approvalProblem}`);
+  const comments = JSON.parse(
+    ghApi(["--paginate", "--slurp", `repos/${repository}/issues/${source}/comments?per_page=100`]),
+  ).flat();
+  const approval = findApproval(comments, spec);
+  if (!approval) {
+    throw new Error(
+      `Refused: no trusted human wrote "/oc approve #${specNumber}" in the source issue after the specification was published`,
+    );
+  }
   const tickets = JSON.parse(
     ghApi([
       "--paginate",
