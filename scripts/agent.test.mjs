@@ -1,0 +1,563 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmod, mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { parse } from "yaml";
+import {
+  changedPaths,
+  conventionalSubject,
+  extractJson,
+  parseImplementCommand,
+  parsePullRequestCommand,
+  parseStatus,
+  protectedViolations,
+} from "../.github/scripts/agent-lib.mjs";
+import {
+  buildBody,
+  checkApproval,
+  checkSpecification,
+  findApprovalId,
+  parseAnswer,
+  requireDeliverable,
+} from "../.github/scripts/implement-spec.mjs";
+import { buildPrompt, decideAuthorization, replyBody } from "../.github/scripts/pr-agent.mjs";
+
+const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const script = (name) => new URL(`../.github/scripts/${name}`, import.meta.url).pathname;
+const prAgent = parse(await read(".github/workflows/opencode-pr-agent.yml"));
+const issueAgent = parse(await read(".github/workflows/opencode.yml"));
+const profiles = JSON.parse(await read("opencode.json")).agents;
+
+test("commands are recognised only in their exact shapes", () => {
+  assert.deepEqual(parsePullRequestCommand("/oc исправь тест\r\nещё строка"), {
+    prompt: "исправь тест\nещё строка",
+  });
+  assert.equal(parsePullRequestCommand("/oc "), null);
+  assert.equal(parsePullRequestCommand("please /oc fix"), null);
+  assert.equal(parsePullRequestCommand("/oc implement-spec #11"), null);
+  assert.equal(parsePullRequestCommand("/oc to-tickets #11"), null);
+  assert.deepEqual(parseImplementCommand("/oc implement-spec #11"), { spec: 11 });
+  assert.equal(parseImplementCommand("/oc implement-spec #0"), null);
+  assert.equal(parseImplementCommand("/oc implement-spec #11 now"), null);
+});
+
+test("protected paths cover workflows, agent config, criteria and tooling", () => {
+  const paths = [
+    ".github/workflows/ci.yml",
+    "opencode.json",
+    "REVIEW.md",
+    "AGENTS.md",
+    "mise.toml",
+    ".opencode/skills/x",
+    "web/src/a.tsx",
+    "e2e/a.spec.mjs",
+  ];
+  assert.deepEqual(protectedViolations(paths), paths.slice(0, 6));
+});
+
+test("git status output is parsed with renames and without restored skills", () => {
+  const output = [
+    " M web/a.tsx",
+    "?? e2e/new.mjs",
+    "R  new.txt",
+    "old.txt",
+    "?? .opencode/skills/tdd/SKILL.md",
+    "",
+  ].join("\0");
+  assert.deepEqual(
+    parseStatus(output).map((c) => c.path),
+    ["web/a.tsx", "e2e/new.mjs", "new.txt", "old.txt", ".opencode/skills/tdd/SKILL.md"],
+  );
+  assert.deepEqual(changedPaths(output), ["web/a.tsx", "e2e/new.mjs", "new.txt", "old.txt"]);
+});
+
+test("commit subjects reference the issue from the pull request title", () => {
+  assert.equal(conventionalSubject("fix: apply", "feat: hide dates (#11)", 22), "fix: apply (#11)");
+  assert.equal(conventionalSubject("fix: apply", "no reference", 22), "fix: apply (#22)");
+  assert.deepEqual(extractJson('text {"a": 1} tail'), { a: 1 });
+  assert.throws(() => extractJson("none"));
+});
+
+const comment = {
+  body: "/oc fix it",
+  user: { login: "owner", type: "User" },
+  author_association: "OWNER",
+  id: 5,
+};
+const authorization = (overrides = {}) => ({
+  eventName: "issue_comment",
+  event: { issue: { pull_request: {} }, comment, sender: { login: "owner", type: "User" } },
+  permission: "admin",
+  pullRequest: { state: "open", head: { repo: { full_name: "o/r" } } },
+  repository: "o/r",
+  ...overrides,
+});
+
+test("only a trusted human with write access may command the agent on a same-repository open PR", () => {
+  assert.equal(decideAuthorization(authorization()).allowed, true);
+  const refused = (overrides) => decideAuthorization(authorization(overrides));
+  assert.match(refused({ permission: "read" }).reason, /write permission/);
+  assert.match(
+    refused({ pullRequest: { state: "closed", head: { repo: { full_name: "o/r" } } } }).reason,
+    /not open/,
+  );
+  assert.match(
+    refused({ pullRequest: { state: "open", head: { repo: { full_name: "fork/r" } } } }).reason,
+    /fork/,
+  );
+  assert.match(
+    refused({
+      event: {
+        issue: { pull_request: {} },
+        comment: { ...comment, author_association: "NONE" },
+        sender: { login: "owner", type: "User" },
+      },
+    }).reason,
+    /not trusted/,
+  );
+  assert.match(
+    refused({
+      event: { issue: { pull_request: {} }, comment, sender: { login: "bot[bot]", type: "Bot" } },
+    }).reason,
+    /not a human/,
+  );
+  assert.match(
+    refused({
+      event: {
+        issue: { pull_request: {} },
+        comment: { ...comment, user: { login: "other", type: "User" } },
+        sender: { login: "owner", type: "User" },
+      },
+    }).reason,
+    /differs/,
+  );
+  assert.match(
+    refused({ event: { issue: {}, comment, sender: { login: "owner", type: "User" } } }).reason,
+    /not a pull request/,
+  );
+  assert.match(
+    refused({
+      event: {
+        issue: { pull_request: {} },
+        comment: { ...comment, body: "hello" },
+        sender: { login: "owner", type: "User" },
+      },
+    }).reason,
+    /not a \/oc/,
+  );
+});
+
+test("the prompt of a line comment carries the file, line and hunk", () => {
+  const prompt = buildPrompt({
+    command: { prompt: "rename it" },
+    comment: { path: "web/a.tsx", line: 251, diff_hunk: "@@ -1 +1 @@\n+x" },
+    kind: "review",
+  });
+  assert.match(prompt, /web\/a\.tsx:251/);
+  assert.match(prompt, /@@ -1 \+1 @@/);
+  assert.match(
+    replyBody({ answer: "Готово", sha: "abc", runUrl: "https://run" }),
+    /Коммит в ветке PR: `abc`[\s\S]*https:\/\/run/,
+  );
+});
+
+const approval = {
+  issue_url: "https://api.github.com/repos/o/r/issues/6",
+  user: { type: "User" },
+  author_association: "OWNER",
+  html_url: "https://github.com/o/r/issues/6#issuecomment-9",
+};
+
+test("a specification is implemented only with a human approval from the source issue", () => {
+  const body =
+    "Спецификация\n[Согласование](https://github.com/o/r/issues/6#issuecomment-9)\n<!-- opencode-spec:6 -->\n";
+  assert.equal(findApprovalId(body, "o/r", 6), "9");
+  assert.equal(findApprovalId(body, "o/r", 7), null);
+  assert.equal(findApprovalId("no link", "o/r", 6), null);
+  assert.equal(checkApproval(approval, 6, "o/r"), null);
+  assert.match(
+    checkApproval({ ...approval, user: { type: "Bot" } }, 6, "o/r"),
+    /not written by a human/,
+  );
+  assert.match(checkApproval({ ...approval, author_association: "NONE" }, 6, "o/r"), /not trusted/);
+  assert.match(
+    checkApproval(
+      { ...approval, issue_url: "https://api.github.com/repos/o/r/issues/7" },
+      6,
+      "o/r",
+    ),
+    /not in the source issue/,
+  );
+  assert.equal(checkSpecification({ user: { login: "github-actions[bot]" }, body }, 6), null);
+  assert.match(
+    checkSpecification({ user: { login: "someone" }, body }, 6),
+    /not published by the agent/,
+  );
+  assert.match(
+    checkSpecification({ user: { login: "github-actions[bot]" }, body }, 7),
+    /not published by the agent/,
+  );
+  assert.match(
+    checkSpecification({ pull_request: {}, user: { login: "github-actions[bot]" }, body }, 6),
+    /pull request/,
+  );
+});
+
+const answer = {
+  summary: "Фильтр дат",
+  risk: "средний",
+  risk_reason: "Гость может не записаться.",
+  rollback: "git revert",
+};
+
+test("the implementation PR body follows the template and closes the specification and tickets", () => {
+  assert.throws(() => parseAnswer('{"summary": " "}'));
+  assert.doesNotThrow(() => requireDeliverable(answer));
+  assert.throws(() => requireDeliverable({ ...answer, risk: "огромный" }));
+  assert.throws(() => requireDeliverable({ ...answer, rollback: "" }));
+  const body = buildBody({
+    answer,
+    source: 6,
+    spec: 11,
+    tickets: [{ number: 14 }, { number: 15 }],
+    approvalUrl: "https://a",
+    specUrl: "https://c",
+  });
+  for (const part of [
+    "## Что меняется",
+    "## Источники",
+    "## Проверки",
+    "## Риск",
+    "## Откат",
+    "Уровень: средний",
+    "Согласование человеком: https://a",
+    "Тикеты: #14, #15",
+    "Refs #6",
+    "Closes #11",
+    "Closes #14",
+    "Closes #15",
+  ]) {
+    assert.ok(body.includes(part), part);
+  }
+});
+
+const job = (workflow, name) => workflow.jobs[name];
+
+test("the PR agent workflow authorizes first, uses trusted tooling and never trusts the PR configuration", () => {
+  assert.deepEqual(Object.keys(prAgent.on).toSorted(), [
+    "issue_comment",
+    "pull_request_review_comment",
+  ]);
+  assert.deepEqual(prAgent.permissions, {});
+  const authorize = job(prAgent, "authorize");
+  assert.match(authorize.if, /startsWith\(github\.event\.comment\.body, '\/oc '\)/);
+  assert.equal(authorize["timeout-minutes"], 2);
+  assert.match(authorize.steps[0].with.ref, /default_branch/);
+  const agent = job(prAgent, "agent");
+  assert.equal(agent.needs, "authorize");
+  assert.match(agent.if, /allowed == 'true'/);
+  assert.equal(agent["timeout-minutes"], 20);
+  assert.equal(agent.concurrency["cancel-in-progress"], false);
+  const names = agent.steps.map((step) => step.name);
+  assert.ok(names.indexOf("Use the trusted agent configuration") < names.indexOf("Run the agent"));
+  const run = agent.steps.find((step) => step.name === "Run the agent");
+  assert.equal(run["working-directory"], "pr");
+  assert.equal(run.env.GH_TOKEN, undefined);
+  assert.match(run.run, /--agent pr-fix/);
+  const push = agent.steps.find((step) => step.name.startsWith("Push the changes"));
+  assert.equal(push.env.GH_TOKEN, "${{ secrets.AGENT_GITHUB_TOKEN }}");
+  assert.match(push.run, /git checkout HEAD -- opencode\.json/);
+  const checkouts = agent.steps.filter((step) => step.uses?.startsWith("actions/checkout"));
+  assert.ok(checkouts.every((step) => step.with["persist-credentials"] === false));
+});
+
+test("the issue agent implements only through verified commands and the implementation profile", () => {
+  const authorize = job(issueAgent, "authorize").steps[0].run;
+  assert.match(authorize, /implement-spec #'\*\)/);
+  const agent = job(issueAgent, "agent");
+  const names = agent.steps.map((step) => step.name);
+  assert.ok(
+    names.indexOf("Verify the approved specification and collect its tickets") <
+      names.indexOf("Run OpenCode"),
+  );
+  assert.match(
+    agent.steps.find((step) => step.name === "Run OpenCode").run,
+    /profile=issue-implement/,
+  );
+  const publish = agent.steps.find((step) => step.id === "implemented");
+  assert.equal(publish.env.GH_TOKEN, "${{ secrets.AGENT_GITHUB_TOKEN }}");
+  assert.match(publish.run, /implement-spec\.mjs publish/);
+});
+
+test("editing agents are denied workflows, agent configuration, criteria and shell", () => {
+  for (const name of ["pr-fix", "issue-implement"]) {
+    const rules = profiles[name].permissions;
+    assert.deepEqual(rules[0], { action: "*", resource: "*", effect: "deny" });
+    assert.ok(!rules.some((rule) => rule.effect === "allow" && /bash|shell/.test(rule.action)));
+    const editRules = rules.filter((rule) => rule.action === "edit");
+    assert.deepEqual(editRules[0], { action: "edit", resource: "*", effect: "allow" });
+    const denied = editRules.filter((rule) => rule.effect === "deny").map((rule) => rule.resource);
+    for (const path of [".github/**", "opencode.json", "REVIEW.md", "AGENTS.md", "mise.toml"])
+      assert.ok(denied.includes(path), path);
+  }
+});
+
+const fakeGh = `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(args) + "\\n");
+const line = args.join(" ");
+for (const rule of JSON.parse(process.env.FAKE_GH_RULES ?? "[]")) {
+  if (!line.includes(rule.match)) continue;
+  if (rule.fail) process.exit(1);
+  process.stdout.write(rule.output ?? "");
+  break;
+}
+`;
+
+function git(cwd, ...args) {
+  return execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
+}
+
+async function setup() {
+  const dir = await mkdtemp(join(tmpdir(), "agent-"));
+  const origin = join(dir, "origin.git");
+  const work = join(dir, "work");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(dir, "clone", "-q", origin, work);
+  await mkdir(join(work, "web"));
+  await writeFile(join(work, "web/a.txt"), "one\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "init");
+  git(work, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/feat/x");
+  await mkdir(join(dir, "bin"));
+  await writeFile(join(dir, "bin/gh"), fakeGh);
+  await chmod(join(dir, "bin/gh"), 0o755);
+  const temp = join(dir, "temp");
+  await mkdir(temp);
+  const log = join(dir, "gh.log");
+  await writeFile(log, "");
+  await writeFile(
+    join(dir, "event.json"),
+    JSON.stringify({ comment: { id: 5, body: "/oc fix it" } }),
+  );
+  return { dir, origin, work, temp, log, sha: git(work, "rev-parse", "HEAD") };
+}
+
+const ghCalls = async (log) =>
+  (await readFile(log, "utf8"))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+function runScript(name, mode, env, { cwd, dir, log }, rules = []) {
+  return spawnSync(process.execPath, [script(name), mode], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      PATH: `${dir}/bin:${process.env.PATH}`,
+      FAKE_GH_LOG: log,
+      FAKE_GH_RULES: JSON.stringify(rules),
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_RUN_ID: "9",
+      GITHUB_EVENT_NAME: "issue_comment",
+      ...env,
+    },
+  });
+}
+
+async function runPublish(change, { answer = "Исправил." } = {}) {
+  const ctx = await setup();
+  git(ctx.work, "checkout", "-q", "-b", "feat/x");
+  await change(ctx.work);
+  await writeFile(join(ctx.temp, "opencode-answer.md"), answer);
+  await writeFile(join(ctx.temp, "pr.json"), JSON.stringify({ title: "feat: hide dates (#11)" }));
+  const result = runScript(
+    "pr-agent.mjs",
+    "publish",
+    {
+      RUNNER_TEMP: ctx.temp,
+      GITHUB_EVENT_PATH: join(ctx.dir, "event.json"),
+      PR_NUMBER: "22",
+      HEAD_REF: "feat/x",
+      HEAD_SHA: ctx.sha,
+      REPLY_TOKEN: "reply",
+    },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+  );
+  return { ctx, result, calls: await ghCalls(ctx.log) };
+}
+
+test("agent edits are committed to the same PR branch with a conventional message and reported in a reply", async () => {
+  const { ctx, result, calls } = await runPublish((work) =>
+    writeFile(join(work, "web/a.txt"), "two\n"),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const pushed = git(ctx.origin, "rev-parse", "feat/x");
+  assert.notEqual(pushed, ctx.sha);
+  assert.equal(
+    git(ctx.origin, "log", "-1", "--format=%s", "feat/x"),
+    "fix: apply the review feedback (#11)",
+  );
+  assert.equal(git(ctx.origin, "rev-parse", "main"), ctx.sha);
+  const replyCall = calls.find((call) => call.join(" ").includes("issues/22/comments"));
+  assert.ok(
+    replyCall.some((arg) => arg.includes(pushed)),
+    "the reply names the pushed commit",
+  );
+});
+
+test("changes to protected files are never pushed", async () => {
+  const { ctx, result, calls } = await runPublish(async (work) => {
+    await mkdir(join(work, ".github/workflows"), { recursive: true });
+    await writeFile(join(work, ".github/workflows/evil.yml"), "name: x\n");
+    await writeFile(join(work, "web/a.txt"), "two\n");
+  });
+  assert.notEqual(result.status, 0);
+  assert.equal(git(ctx.origin, "rev-parse", "feat/x"), ctx.sha);
+  assert.ok(calls.some((call) => call.some((arg) => arg.includes("защищённые файлы"))));
+});
+
+test("an answer without file changes is only posted back", async () => {
+  const { ctx, result, calls } = await runPublish(async () => {}, {
+    answer: "Менять ничего не нужно.",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(ctx.origin, "rev-parse", "feat/x"), ctx.sha);
+  assert.ok(calls.some((call) => call.some((arg) => arg.includes("Изменений в ветке нет"))));
+});
+
+test("a branch that moved after the run started is not overwritten", async () => {
+  const ctx = await setup();
+  git(ctx.work, "checkout", "-q", "-b", "feat/x");
+  await writeFile(join(ctx.work, "web/a.txt"), "agent\n");
+  const other = join(ctx.dir, "other");
+  git(ctx.dir, "clone", "-q", "-b", "feat/x", ctx.origin, other);
+  await writeFile(join(other, "web/b.txt"), "human\n");
+  git(other, "add", "-A");
+  git(other, "commit", "-q", "-m", "human change");
+  git(other, "push", "-q", "origin", "feat/x");
+  await writeFile(join(ctx.temp, "opencode-answer.md"), "ok");
+  await writeFile(join(ctx.temp, "pr.json"), JSON.stringify({ title: "t (#1)" }));
+  const result = runScript(
+    "pr-agent.mjs",
+    "publish",
+    {
+      RUNNER_TEMP: ctx.temp,
+      GITHUB_EVENT_PATH: join(ctx.dir, "event.json"),
+      PR_NUMBER: "22",
+      HEAD_REF: "feat/x",
+      HEAD_SHA: ctx.sha,
+    },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /moved from/);
+  assert.equal(git(ctx.origin, "log", "-1", "--format=%s", "feat/x"), "human change");
+});
+
+async function implementContext(ctx) {
+  await writeFile(
+    join(ctx.temp, "implement-context.json"),
+    JSON.stringify({
+      source: 6,
+      spec: { number: 11, title: "Spec", body: "b" },
+      tickets: [{ number: 14 }, { number: 15 }],
+      approvalUrl: "https://github.com/o/r/issues/6#issuecomment-9",
+    }),
+  );
+}
+
+async function runImplementPublish(change) {
+  const ctx = await setup();
+  await implementContext(ctx);
+  await change(ctx.work);
+  await writeFile(
+    join(ctx.temp, "opencode-answer.md"),
+    `\`\`\`json\n${JSON.stringify(answer)}\n\`\`\``,
+  );
+  const output = join(ctx.dir, "output");
+  await writeFile(output, "");
+  const result = runScript(
+    "implement-spec.mjs",
+    "publish",
+    {
+      RUNNER_TEMP: ctx.temp,
+      COMMENT_ID: "77",
+      BASE_BRANCH: "main",
+      GITHUB_OUTPUT: output,
+    },
+    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
+    [{ match: "pr create", output: "https://github.com/o/r/pull/30\n" }],
+  );
+  return { ctx, result, calls: await ghCalls(ctx.log), output: await readFile(output, "utf8") };
+}
+
+test("an implementation is pushed to a spec branch and opened as a PR with the filled template", async () => {
+  const { ctx, result, calls, output } = await runImplementPublish((work) =>
+    writeFile(join(work, "web/a.txt"), "feature\n"),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    git(ctx.origin, "log", "-1", "--format=%s", "opencode/spec-11-77"),
+    "feat: implement the agreed specification (#11)",
+  );
+  assert.match(output, /url=https:\/\/github\.com\/o\/r\/pull\/30/);
+  const create = calls.find((call) => call[0] === "pr" && call[1] === "create");
+  assert.ok(create.includes("opencode/spec-11-77"));
+  assert.ok(create.includes("feat: implement the agreed specification (#11)"));
+  const body = await readFile(join(ctx.temp, "implement-pr.md"), "utf8");
+  assert.match(body, /Closes #11[\s\S]*Closes #14[\s\S]*Closes #15/);
+  assert.match(body, /Уровень: средний/);
+});
+
+test("an implementation that edits protected files or nothing opens no PR", async () => {
+  const protectedRun = await runImplementPublish((work) =>
+    writeFile(join(work, "REVIEW.md"), "weaker\n"),
+  );
+  assert.notEqual(protectedRun.result.status, 0);
+  assert.ok(!protectedRun.calls.some((call) => call[0] === "pr" && call[1] === "create"));
+  const none = await runImplementPublish(async () => {});
+  assert.equal(none.result.status, 0, none.result.stderr);
+  assert.ok(!none.calls.some((call) => call[0] === "pr" && call[1] === "create"));
+  assert.match(await readFile(join(none.ctx.temp, "opencode-answer.md"), "utf8"), /PR не создан/);
+});
+
+test("preparing an implementation refuses a specification whose approval is not human", async () => {
+  const ctx = await setup();
+  const spec = {
+    number: 11,
+    title: "Spec",
+    user: { login: "github-actions[bot]" },
+    body: "x\n[a](https://github.com/o/r/issues/6#issuecomment-9)\n<!-- opencode-spec:6 -->",
+  };
+  const ticket = { number: 14, title: "T", state: "open", body: "b" };
+  const rules = (approvalUser) => [
+    {
+      match: "issues/comments/9",
+      output: JSON.stringify({ ...approval, user: { type: approvalUser } }),
+    },
+    { match: "sub_issues", output: JSON.stringify([[ticket]]) },
+    { match: "issues/11", output: JSON.stringify(spec) },
+  ];
+  const env = { RUNNER_TEMP: ctx.temp, ISSUE_NUMBER: "6", SPEC_NUMBER: "11" };
+  const shared = { cwd: ctx.work, dir: ctx.dir, log: ctx.log };
+  const refused = runScript("implement-spec.mjs", "prepare", env, shared, rules("Bot"));
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /not written by a human/);
+  const accepted = runScript("implement-spec.mjs", "prepare", env, shared, rules("User"));
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const context = JSON.parse(await readFile(join(ctx.temp, "implement-context.json"), "utf8"));
+  assert.deepEqual(
+    context.tickets.map((t) => t.number),
+    [14],
+  );
+  assert.equal(context.approvalUrl, approval.html_url);
+});

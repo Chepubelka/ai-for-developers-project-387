@@ -1,0 +1,153 @@
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  TRUSTED_ASSOCIATIONS,
+  WRITE_PERMISSIONS,
+  commitAndPush,
+  conventionalSubject,
+  gh,
+  parsePullRequestCommand,
+  protectedViolations,
+  workingTreePaths,
+} from "./agent-lib.mjs";
+
+export function decideAuthorization({ eventName, event, permission, pullRequest, repository }) {
+  const comment = event.comment;
+  const sender = event.sender;
+  const reject = (reason) => ({ allowed: false, reason });
+  if (eventName === "issue_comment" && !event.issue?.pull_request)
+    return reject("not a pull request comment");
+  if (!parsePullRequestCommand(comment?.body)) return reject("not a /oc pull request command");
+  if (sender?.type !== "User" || sender.login.endsWith("[bot]"))
+    return reject("sender is not a human");
+  if (comment.user?.type !== "User" || comment.user.login !== sender.login)
+    return reject("comment author differs from sender");
+  if (!TRUSTED_ASSOCIATIONS.includes(comment.author_association))
+    return reject("author is not trusted");
+  if (!WRITE_PERMISSIONS.includes(permission)) return reject("author has no write permission");
+  if (pullRequest.state !== "open") return reject("pull request is not open");
+  if (pullRequest.head.repo?.full_name !== repository)
+    return reject("pull request comes from a fork");
+  return { allowed: true, reason: "ok" };
+}
+
+export function commentKind(eventName) {
+  return eventName === "pull_request_review_comment" ? "review" : "issue";
+}
+
+export function buildPrompt({ command, comment, kind }) {
+  const lines = [`Authorized request from a maintainer (${kind} comment):`, command.prompt];
+  if (kind === "review") {
+    lines.push(
+      `The comment is attached to ${comment.path}:${comment.line ?? comment.original_line} in this diff hunk:`,
+      comment.diff_hunk,
+    );
+  }
+  return lines.join("\n");
+}
+
+export function replyBody({ answer, sha, runUrl }) {
+  const parts = [answer.trim().slice(0, 60000)];
+  if (sha) parts.push(`Коммит в ветке PR: \`${sha}\``);
+  parts.push(`[Запуск агента](${runUrl})`);
+  return parts.join("\n\n");
+}
+
+function authorize(env) {
+  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  const number = event.pull_request?.number ?? event.issue?.number;
+  const repository = env.GITHUB_REPOSITORY;
+  const permission = event.sender
+    ? JSON.parse(gh([`repos/${repository}/collaborators/${event.sender.login}/permission`]))
+        .permission
+    : "none";
+  const pullRequest = JSON.parse(gh([`repos/${repository}/pulls/${number}`]));
+  const verdict = decideAuthorization({
+    eventName: env.GITHUB_EVENT_NAME,
+    event,
+    permission,
+    pullRequest,
+    repository,
+  });
+  console.log(`Authorization: ${verdict.allowed ? "allowed" : "skipped"} (${verdict.reason})`);
+  const lines = verdict.allowed
+    ? [
+        `allowed=true`,
+        `number=${number}`,
+        `head_ref=${pullRequest.head.ref}`,
+        `head_sha=${pullRequest.head.sha}`,
+      ]
+    : ["allowed=false"];
+  appendFileSync(env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
+}
+
+function prompt(env) {
+  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  const command = parsePullRequestCommand(event.comment.body);
+  const text = buildPrompt({
+    command,
+    comment: event.comment,
+    kind: commentKind(env.GITHUB_EVENT_NAME),
+  });
+  writeFileSync(join(env.RUNNER_TEMP, "agent-request.md"), `${text}\n`);
+}
+
+function reply(env, event, body) {
+  const repository = env.GITHUB_REPOSITORY;
+  const options = { stdio: "ignore", env: { ...env, GH_TOKEN: env.REPLY_TOKEN || env.GH_TOKEN } };
+  const issueComment = [`repos/${repository}/issues/${env.PR_NUMBER}/comments`];
+  const inThread = [
+    `repos/${repository}/pulls/${env.PR_NUMBER}/comments/${event.comment.id}/replies`,
+  ];
+  const post = (args) => gh([...args, "--method", "POST", "--raw-field", `body=${body}`], options);
+  if (commentKind(env.GITHUB_EVENT_NAME) !== "review") return post(issueComment);
+  try {
+    post(inThread);
+  } catch {
+    post(issueComment);
+  }
+}
+
+function publish(env) {
+  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
+  const answer = readFileSync(join(env.RUNNER_TEMP, "opencode-answer.md"), "utf8");
+  const paths = workingTreePaths();
+  const violations = protectedViolations(paths);
+  if (violations.length > 0) {
+    reply(
+      env,
+      event,
+      `Агент попытался изменить защищённые файлы, правки не отправлены: ${violations.map((p) => `\`${p}\``).join(", ")}.\n\n[Запуск агента](${runUrl})`,
+    );
+    throw new Error(`Protected paths changed: ${violations.join(", ")}`);
+  }
+  let sha = "";
+  if (paths.length > 0) {
+    const title = JSON.parse(readFileSync(join(env.RUNNER_TEMP, "pr.json"), "utf8")).title;
+    gh(["auth", "setup-git", "--hostname", "github.com"], { stdio: "ignore" });
+    sha = commitAndPush({
+      message: conventionalSubject("fix: apply the review feedback", title, env.PR_NUMBER),
+      remoteRef: env.HEAD_REF,
+      expectedRemoteSha: env.HEAD_SHA,
+    });
+  }
+  reply(
+    env,
+    event,
+    replyBody({
+      answer: paths.length > 0 ? answer : `${answer}\n\nИзменений в ветке нет.`,
+      sha,
+      runUrl,
+    }),
+  );
+  console.log(sha ? `Pushed ${sha} to ${env.HEAD_REF}` : "No file changes to push");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const modes = { authorize, prompt, publish };
+  const mode = modes[process.argv[2]];
+  if (!mode) throw new Error("Usage: pr-agent.mjs authorize|prompt|publish");
+  mode(process.env);
+}

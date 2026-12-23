@@ -17,6 +17,52 @@
         { "action": "skill", "resource": "*", "effect": "allow" }
       ]
     },
+    "pr-fix": {
+      "mode": "primary",
+      "description": "Apply a maintainer's request to the branch of a pull request.",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": ".git", "effect": "deny" },
+        { "action": "read", "resource": ".git/**", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": ".github/**", "effect": "deny" },
+        { "action": "edit", "resource": "opencode.json", "effect": "deny" },
+        { "action": "edit", "resource": "REVIEW.md", "effect": "deny" },
+        { "action": "edit", "resource": "AGENTS.md", "effect": "deny" },
+        { "action": "edit", "resource": "mise.toml", "effect": "deny" },
+        { "action": "edit", "resource": "mise.lock", "effect": "deny" },
+        { "action": "edit", "resource": "hk.pkl", "effect": "deny" },
+        { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
+        { "action": "edit", "resource": ".release-please*", "effect": "deny" }
+      ]
+    },
+    "issue-implement": {
+      "mode": "primary",
+      "description": "Implement an approved specification and its tickets.",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": ".git", "effect": "deny" },
+        { "action": "read", "resource": ".git/**", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": ".github/**", "effect": "deny" },
+        { "action": "edit", "resource": "opencode.json", "effect": "deny" },
+        { "action": "edit", "resource": "REVIEW.md", "effect": "deny" },
+        { "action": "edit", "resource": "AGENTS.md", "effect": "deny" },
+        { "action": "edit", "resource": "mise.toml", "effect": "deny" },
+        { "action": "edit", "resource": "mise.lock", "effect": "deny" },
+        { "action": "edit", "resource": "hk.pkl", "effect": "deny" },
+        { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
+        { "action": "edit", "resource": ".release-please*", "effect": "deny" }
+      ]
+    },
     "pr-review": {
       "mode": "primary",
       "description": "Independently review a pull request against REVIEW.md and its specification.",
