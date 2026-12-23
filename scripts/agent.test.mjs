@@ -664,6 +664,16 @@ test("a pull request that changes the agent configuration is refused, even on a 
     { match: "pulls/22/files", output: files("web/a.tsx", ".opencode/plugins/x.js") },
   ]);
   assert.notEqual(plugin.status, 0);
+  const renamed = runScript("pr-agent.mjs", "check-config", env, shared, [
+    {
+      match: "pulls/22/files",
+      output: JSON.stringify([
+        [{ filename: "notes/agents.json", previous_filename: "opencode.json" }],
+      ]),
+    },
+  ]);
+  assert.notEqual(renamed.status, 0, "renaming the agent configuration away is a change of it");
+  assert.match(renamed.stderr, /opencode\.json/);
   for (const name of ["AGENTS.md", "docs/agents/domain.md"]) {
     const instructions = runScript("pr-agent.mjs", "check-config", env, shared, [
       { match: "pulls/22/files", output: files("web/a.tsx", name) },
@@ -799,12 +809,32 @@ test("trusted instructions replace the branch copies for the run and leave no tr
 
   runScript("pr-agent.mjs", "prepare-instructions", env, shared, [], [trusted]);
   await writeFile(join(ctx.work, "docs/agents/evil.md"), "agent made this\n");
-  runScript("pr-agent.mjs", "restore-instructions", env, shared, [], [trusted]);
+  const evil = runScript("pr-agent.mjs", "restore-instructions", env, shared, [], [trusted]);
+  assert.notEqual(evil.status, 0, "a new instruction file made by the agent is an error");
+  assert.match(evil.stderr, /tried to change protected instruction files: docs\/agents/);
   assert.equal(
     git(ctx.work, "status", "--porcelain"),
     "?? docs/agents/evil.md",
-    "a file made by the agent is still reported",
+    "the file stays visible to the protected-path check",
   );
+
+  rmSync(join(ctx.work, "docs/agents/evil.md"));
+  runScript("pr-agent.mjs", "prepare-instructions", env, shared, [], [trusted]);
+  await writeFile(join(ctx.work, "AGENTS.md"), "agent rewrote the rules\n");
+  const rewritten = runScript("pr-agent.mjs", "restore-instructions", env, shared, [], [trusted]);
+  assert.notEqual(rewritten.status, 0);
+  assert.match(rewritten.stderr, /AGENTS\.md/);
+  assert.equal(
+    git(ctx.work, "status", "--porcelain"),
+    "",
+    "the branch copy is restored after a refused change",
+  );
+
+  runScript("pr-agent.mjs", "prepare-instructions", env, shared, [], [trusted]);
+  await writeFile(join(ctx.work, "opencode.json"), '{"agent":"shell"}\n');
+  const config = runScript("pr-agent.mjs", "restore-instructions", env, shared, [], [trusted]);
+  assert.notEqual(config.status, 0);
+  assert.match(config.stderr, /opencode\.json/);
 });
 
 const reviewEvent = (overrides = {}) => ({
