@@ -70,7 +70,7 @@ run = "pnpm --filter @call-booking/web lint"
 
 [tasks."lint:scripts"]
 description = "Lint and format-check test scripts and browser E2E configuration"
-run = "pnpm --filter @call-booking/web exec oxlint {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/scripts/review.test.mjs {{config_root}}/.github/scripts/review-budget.mjs {{config_root}}/.github/scripts/collect-context.mjs {{config_root}}/.github/scripts/post-review.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs && pnpm --filter @call-booking/web exec oxfmt --check {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/scripts/review.test.mjs {{config_root}}/.github/scripts/review-budget.mjs {{config_root}}/.github/scripts/collect-context.mjs {{config_root}}/.github/scripts/post-review.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs"
+run = "pnpm --filter @call-booking/web exec oxlint {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/scripts/review.test.mjs {{config_root}}/.github/scripts/review-budget.mjs {{config_root}}/.github/scripts/collect-context.mjs {{config_root}}/.github/scripts/post-review.mjs {{config_root}}/.github/scripts/browser-check-report.mjs {{config_root}}/.github/scripts/verify-browser-artifact.mjs {{config_root}}/scripts/browser-check.test.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs && pnpm --filter @call-booking/web exec oxfmt --check {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/scripts/review.test.mjs {{config_root}}/.github/scripts/review-budget.mjs {{config_root}}/.github/scripts/collect-context.mjs {{config_root}}/.github/scripts/post-review.mjs {{config_root}}/.github/scripts/browser-check-report.mjs {{config_root}}/.github/scripts/verify-browser-artifact.mjs {{config_root}}/scripts/browser-check.test.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs"
 
 [tasks.lint]
 description = "Run backend and frontend linters"
@@ -102,8 +102,8 @@ description = "Verify generated OpenAPI constraints for meeting-type and guest n
 run = "node --test scripts/contract.test.mjs"
 
 [tasks."test:review"]
-description = "Verify the PR review workflow, its run limit, review publishing and REVIEW.md criteria"
-run = "node --test scripts/review.test.mjs"
+description = "Verify the PR review and browser check workflows, the review run limit, publishing and REVIEW.md criteria"
+run = "node --test scripts/review.test.mjs scripts/browser-check.test.mjs"
 
 [tasks."install:browser"]
 description = "Install the Chromium browser used by the live browser E2E test"

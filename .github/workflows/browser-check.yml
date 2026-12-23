@@ -1,0 +1,63 @@
+name: Browser check
+run-name: 'Browser check · PR #${{ github.event.pull_request.number }} · ${{ github.event.pull_request.head.sha }}'
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  browser-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Record the checked out SHA
+        run: echo "CHECKED_OUT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: jdx/mise-action@v5.6.2
+        with:
+          version: 2026.12.14
+          experimental: true
+      - name: Install dependencies
+        run: mise run install
+      - name: Install Playwright system dependencies
+        run: mise exec -- pnpm exec playwright install-deps chromium
+      - name: Install the Chromium browser
+        run: mise run install:browser
+      - name: Run the browser scenarios
+        id: scenarios
+        continue-on-error: true
+        env:
+          CI: "1"
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/playwright.json
+        run: mise exec -- pnpm exec playwright test --reporter=list,json
+      - name: Write the browser check artifact
+        if: always()
+        run: |
+          mkdir -p browser-check
+          if [[ ! -f "$RUNNER_TEMP/playwright.json" ]]; then
+            echo '{"suites":[]}' > "$RUNNER_TEMP/playwright.json"
+          fi
+          status=0
+          node .github/scripts/browser-check-report.mjs "$RUNNER_TEMP/playwright.json" browser-check/browser-check.json || status=$?
+          cat browser-check/browser-check.json >> "$GITHUB_STEP_SUMMARY"
+          [[ -d test-results ]] && cp -R test-results browser-check/test-results
+          exit "$status"
+      - name: Upload the browser check artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-check-${{ github.event.pull_request.head.sha }}
+          path: browser-check
+          if-no-files-found: error
