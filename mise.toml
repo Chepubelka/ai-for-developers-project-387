@@ -70,7 +70,7 @@ run = "pnpm --filter @call-booking/web lint"
 
 [tasks."lint:scripts"]
 description = "Lint and format-check test scripts and browser E2E configuration"
-run = "pnpm --filter @call-booking/web exec oxlint {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs && pnpm --filter @call-booking/web exec oxfmt --check {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs"
+run = "pnpm --filter @call-booking/web exec oxlint {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/scripts/review.test.mjs {{config_root}}/.github/scripts/review-budget.mjs {{config_root}}/.github/scripts/post-review.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs && pnpm --filter @call-booking/web exec oxfmt --check {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/scripts/review.test.mjs {{config_root}}/.github/scripts/review-budget.mjs {{config_root}}/.github/scripts/post-review.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs"
 
 [tasks.lint]
 description = "Run backend and frontend linters"
@@ -101,6 +101,10 @@ run = "node scripts/smoke.mjs"
 description = "Verify generated OpenAPI constraints for meeting-type and guest names"
 run = "node --test scripts/contract.test.mjs"
 
+[tasks."test:review"]
+description = "Verify the PR review workflow, its run limit, review publishing and REVIEW.md criteria"
+run = "node --test scripts/review.test.mjs"
+
 [tasks."install:browser"]
 description = "Install the Chromium browser used by the live browser E2E test"
 run = "pnpm exec playwright install chromium"
@@ -111,8 +115,8 @@ depends = ["install:browser"]
 run = "pnpm exec playwright test"
 
 [tasks.test]
-description = "Run backend, frontend, SDK, API contract, smoke, and live browser E2E tests"
-depends = ["test:backend", "test:web", "test:sdk", "test:contract", "test:smoke", "test:e2e"]
+description = "Run backend, frontend, SDK, API contract, review workflow, smoke, and live browser E2E tests"
+depends = ["test:backend", "test:web", "test:sdk", "test:contract", "test:review", "test:smoke", "test:e2e"]
 
 [tasks."build:backend"]
 description = "Build the Go backend"
