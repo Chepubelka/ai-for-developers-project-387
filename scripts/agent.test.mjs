@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { chmod, copyFile, mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 import {
@@ -1062,4 +1062,87 @@ test("preparing an implementation refuses a specification without tickets and a 
   );
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /no trusted human wrote/);
+});
+
+const auditScript = new URL("./app-audit.mjs", import.meta.url).pathname;
+
+test("repeated training audits reuse the same issue even after it is closed", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "app-audit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const report = join(dir, "report.json");
+  const answer = join(dir, "answer.json");
+  const issueStore = join(dir, "issues.json");
+  await writeFile(issueStore, "[]");
+  await writeFile(
+    join(dir, "gh"),
+    `#!/usr/bin/env node
+const { readFileSync, writeFileSync } = require("node:fs");
+const store = process.env.ISSUE_STORE;
+const issues = JSON.parse(readFileSync(store, "utf8"));
+const args = process.argv.slice(2);
+if (args[0] !== "api") process.exit(2);
+if (args.includes("POST")) {
+  const data = JSON.parse(readFileSync(0, "utf8"));
+  const issue = { ...data, number: 42, html_url: "https://github.com/o/r/issues/42", state: "open" };
+  issues.push(issue);
+  writeFileSync(store, JSON.stringify(issues));
+  console.log(JSON.stringify(issue));
+} else {
+  if (!args.includes("--paginate") || !args.some(arg => arg.includes("state=all"))) process.exit(2);
+  console.log(JSON.stringify([issues]));
+}
+`,
+    { mode: 0o755 },
+  );
+  const env = {
+    ...process.env,
+    PATH: [dir, process.env.PATH].join(delimiter),
+    ISSUE_STORE: issueStore,
+    GITHUB_REPOSITORY: "o/r",
+    GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_RUN_ID: "1",
+    AUDIT_MODE: "training",
+  };
+  const run = (...args) =>
+    execFileSync(process.execPath, [auditScript, ...args], {
+      env,
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  await writeFile(report, run("collect"));
+  const audit = JSON.parse(readFileSync(report, "utf8"));
+  assert.equal(audit.mode, "training");
+  assert.deepEqual(
+    audit.findings.map((finding) => finding.id),
+    ["training-health"],
+  );
+  await writeFile(
+    answer,
+    JSON.stringify({
+      summary: "Учебная находка",
+      findings: [{ id: "training-health", existingIssue: null }],
+    }),
+  );
+
+  assert.deepEqual(JSON.parse(run("publish", report, answer)), [
+    {
+      id: "training-health",
+      action: "created",
+      url: "https://github.com/o/r/issues/42",
+    },
+  ]);
+  const [created] = JSON.parse(readFileSync(issueStore, "utf8"));
+  assert.match(created.title, /^\[Учебный аудит\]/);
+  assert.match(created.body, /симулирован/i);
+  await writeFile(issueStore, JSON.stringify([{ ...created, state: "closed" }]));
+
+  await writeFile(report, run("collect"));
+  assert.deepEqual(JSON.parse(run("publish", report, answer)), [
+    {
+      id: "training-health",
+      action: "existing",
+      url: "https://github.com/o/r/issues/42",
+    },
+  ]);
+  assert.equal(JSON.parse(readFileSync(issueStore, "utf8")).length, 1);
 });
