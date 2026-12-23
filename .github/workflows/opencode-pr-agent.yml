@@ -77,11 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename' |
-            grep -Eqx 'opencode\.json|\.opencode/.*'; then
-            echo '::error::The pull request changes the agent configuration; a human must handle it.'
-            exit 1
-          fi
+          node trusted/.github/scripts/pr-agent.mjs check-config
           cp trusted/opencode.json pr/opencode.json
 
       - name: Collect the diff and linked issues
@@ -95,6 +91,10 @@ jobs:
         run: |
           npm install --global --prefix "$RUNNER_TEMP/opencode" @opencode/cli@2.4.0
           printf '%s\n' "$RUNNER_TEMP/opencode/bin" >> "$GITHUB_PATH"
+
+      - name: Record the git configuration
+        working-directory: pr
+        run: echo "GIT_CONFIG_SHA=$(sha256sum "$(git rev-parse --absolute-git-dir)/config" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Run the agent
         timeout-minutes: 12

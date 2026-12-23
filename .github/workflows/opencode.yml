@@ -153,6 +153,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/implement-spec.mjs prepare
 
+      - name: Record the git configuration
+        run: echo "GIT_CONFIG_SHA=$(sha256sum "$(git rev-parse --absolute-git-dir)/config" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
       - name: Run OpenCode
         timeout-minutes: 20
         env:
