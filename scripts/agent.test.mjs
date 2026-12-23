@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
-import { chmod, mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { chmod, copyFile, mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -307,13 +307,12 @@ test("the issue agent implements only through verified commands and the implemen
     names.indexOf("Verify the approved specification and collect its tickets") <
       names.indexOf("Run OpenCode"),
   );
-  assert.match(
-    agent.steps.find((step) => step.name === "Run OpenCode").run,
-    /profile=issue-implement/,
-  );
+  const run = agent.steps.find((step) => step.name === "Run OpenCode");
+  assert.match(run.run, /profile=issue-implement/);
+  assert.equal(run.env.GH_TOKEN, undefined);
   const publish = agent.steps.find((step) => step.id === "implemented");
   assert.equal(publish.env.GH_TOKEN, "${{ secrets.AGENT_GITHUB_TOKEN }}");
-  assert.match(publish.run, /implement-spec\.mjs publish/);
+  assert.match(publish.run, /implement-spec\.mjs" publish/);
 });
 
 test("editing agents are denied workflows, agent configuration, criteria and shell", () => {
@@ -469,6 +468,15 @@ test("changes to protected files are never pushed", async () => {
   assert.ok(calls.some((call) => call.some((arg) => arg.includes("защищённые файлы"))));
 });
 
+test("a standalone agent configuration path is never pushed", async () => {
+  const { ctx, result } = await runPublish((work) =>
+    writeFile(join(work, ".opencode"), "configuration\n"),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Protected paths changed: \.opencode/);
+  assert.equal(git(ctx.origin, "rev-parse", "feat/x"), ctx.sha);
+});
+
 test("an answer without file changes is only posted back", async () => {
   const { ctx, result, calls } = await runPublish(async () => {}, {
     answer: "Менять ничего не нужно.",
@@ -522,24 +530,53 @@ async function implementContext(ctx) {
 async function runImplementPublish(change) {
   const ctx = await setup();
   await implementContext(ctx);
+  const scripts = join(ctx.work, ".github/scripts");
+  await mkdir(scripts, { recursive: true });
+  for (const name of ["agent-lib.mjs", "implement-spec.mjs"]) {
+    await copyFile(script(name), join(scripts, name));
+  }
+  git(ctx.work, "add", "--", ".github/scripts");
+  git(ctx.work, "commit", "-qm", "add runner scripts");
+  const steps = job(issueAgent, "agent").steps;
+  const output = join(ctx.dir, "output");
+  const githubEnv = join(ctx.dir, "github-env");
+  await writeFile(output, "");
+  const runStep = (step, env = {}) =>
+    spawnSync("bash", ["-e", "-o", "pipefail", "-c", step.run], {
+      cwd: ctx.work,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${ctx.dir}/bin:${process.env.PATH}`,
+        FAKE_GH_LOG: ctx.log,
+        FAKE_GH_RULES: JSON.stringify([
+          { match: "pr create", output: "https://github.com/o/r/pull/30\n" },
+        ]),
+        MODE: "implement-spec",
+        RUNNER_TEMP: ctx.temp,
+        GITHUB_REPOSITORY: "o/r",
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_ENV: githubEnv,
+        GITHUB_OUTPUT: output,
+        COMMENT_ID: "77",
+        BASE_BRANCH: "main",
+        ...env,
+      },
+    });
+  const recorded = runStep(steps.find((step) => step.name === "Record the git configuration"));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const gitConfigSha = (await readFile(githubEnv, "utf8")).trim().split("=")[1];
   await change(ctx.work);
   await writeFile(
     join(ctx.temp, "opencode-answer.md"),
     `\`\`\`json\n${JSON.stringify(answer)}\n\`\`\``,
   );
-  const output = join(ctx.dir, "output");
-  await writeFile(output, "");
-  const result = runScript(
-    "implement-spec.mjs",
-    "publish",
+  const result = runStep(
+    steps.find((step) => step.id === "implemented"),
     {
-      RUNNER_TEMP: ctx.temp,
-      COMMENT_ID: "77",
-      BASE_BRANCH: "main",
-      GITHUB_OUTPUT: output,
+      GH_TOKEN: "test-token",
+      GIT_CONFIG_SHA: gitConfigSha,
     },
-    { cwd: ctx.work, dir: ctx.dir, log: ctx.log },
-    [{ match: "pr create", output: "https://github.com/o/r/pull/30\n" }],
   );
   return { ctx, result, calls: await ghCalls(ctx.log), output: await readFile(output, "utf8") };
 }
@@ -572,6 +609,16 @@ test("an implementation that edits protected files or nothing opens no PR", asyn
   assert.equal(none.result.status, 0, none.result.stderr);
   assert.ok(!none.calls.some((call) => call[0] === "pr" && call[1] === "create"));
   assert.match(await readFile(join(none.ctx.temp, "opencode-answer.md"), "utf8"), /PR не создан/);
+});
+
+test("the implementation workflow refuses a change to its publication script", async () => {
+  const { ctx, result, calls } = await runImplementPublish((work) =>
+    rmSync(join(work, ".github/scripts/implement-spec.mjs")),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Protected paths changed: \.github\/scripts\/implement-spec\.mjs/);
+  assert.deepEqual(calls, []);
+  assert.equal(git(ctx.origin, "for-each-ref", "refs/heads/opencode/"), "");
 });
 
 test("preparing an implementation refuses a specification without an explicit human approval", async () => {
@@ -674,14 +721,14 @@ test("a pull request that changes the agent configuration is refused, even on a 
   ]);
   assert.notEqual(renamed.status, 0, "renaming the agent configuration away is a change of it");
   assert.match(renamed.stderr, /opencode\.json/);
-  for (const name of ["AGENTS.md", "docs/agents/domain.md"]) {
+  for (const name of ["AGENTS.md", "docs/agents/domain.md", "docs/agents", ".opencode"]) {
     const instructions = runScript("pr-agent.mjs", "check-config", env, shared, [
       { match: "pulls/22/files", output: files("web/a.tsx", name) },
     ]);
     assert.notEqual(instructions.status, 0, name);
   }
   const fine = runScript("pr-agent.mjs", "check-config", env, shared, [
-    { match: "pulls/22/files", output: files("web/a.tsx", "e2e/a.mjs") },
+    { match: "pulls/22/files", output: files("web/a.tsx", "docs/agents-guide.md") },
   ]);
   assert.equal(fine.status, 0, fine.stderr);
 });

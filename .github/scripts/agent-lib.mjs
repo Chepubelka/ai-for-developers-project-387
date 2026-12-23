@@ -5,20 +5,17 @@ import { join } from "node:path";
 
 export const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 export const WRITE_PERMISSIONS = ["admin", "maintain", "write"];
+export const CONFIG_FILES =
+  /^(?:(?:opencode\.json|AGENTS\.md)$|(?:\.opencode|docs\/agents)(?:\/|$))/;
 
 const PROTECTED = [
-  /^\.git\//,
-  /^\.github\//,
-  /^\.opencode\//,
+  CONFIG_FILES,
+  /^\.(?:git|github)(?:\/|$)/,
   /^\.release-please/,
-  /^opencode\.json$/,
   /^REVIEW\.md$/,
-  /^AGENTS\.md$/,
-  /^docs\/agents\//,
   /^mise\.(toml|lock)$/,
   /^hk\.pkl$/,
 ];
-export const CONFIG_FILES = /^(opencode\.json|AGENTS\.md|\.opencode\/.*|docs\/agents\/.*)$/;
 const SPEC_COMMANDS = /^(implement-spec|to-spec|to-tickets|docs)\b/;
 
 export function protectedViolations(paths) {
@@ -55,7 +52,7 @@ export function parseStatus(output) {
 
 export function changedPaths(output) {
   return parseStatus(output)
-    .filter((change) => !(change.status === "??" && change.path.startsWith(".opencode/")))
+    .filter((change) => !(change.status === "??" && change.path.startsWith(".opencode/skills/")))
     .map((change) => change.path);
 }
 
