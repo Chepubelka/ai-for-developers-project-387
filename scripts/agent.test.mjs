@@ -1238,7 +1238,7 @@ test("application audits share daily and manual triggers, permissions and a repo
   assert.equal(job["timeout-minutes"], 20);
   assert.equal(
     job.if,
-    "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+    "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
   );
   assert.deepEqual(job.permissions, { contents: "read", issues: "write" });
   const [collect, list, agent, publish, upload] = [
@@ -1249,6 +1249,10 @@ test("application audits share daily and manual triggers, permissions and a repo
     "Upload the report and OpenCode output",
   ].map((name) => job.steps.find((step) => step.name === name));
   assert.equal(collect.env.APP_URL, "${{ vars.APP_URL }}");
+  assert.equal(
+    collect.env.AUDIT_MODE,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'live' }}",
+  );
   assert.match(list.run, /app-audit\.mjs issues > "\$RUNNER_TEMP\/audit-issues\.json"/);
   assert.match(collect.run, /AUDIT_DIR="\$RUNNER_TEMP\/app-audit"/);
   assert.match(collect.run, /collect > "\$AUDIT_DIR\/report\.json"/);
