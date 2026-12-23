@@ -21,6 +21,18 @@ vi.mock("./bookings-api", () => ({
   listUpcomingBookings: vi.fn(),
 }));
 
+const guestDetails = { name: "Елена", email: "elena@example.com" };
+
+function enterGuestDetails() {
+  fireEvent.change(screen.getByLabelText("Имя"), { target: { value: guestDetails.name } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: guestDetails.email } });
+}
+
+function expectGuestDetailsPreserved() {
+  expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe(guestDetails.name);
+  expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe(guestDetails.email);
+}
+
 afterEach(() => {
   cleanup();
   window.history.replaceState({}, "", "/");
@@ -287,15 +299,13 @@ describe("App", () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole("button", { name: "09:00 — 09:30" }));
-    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Елена" } });
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "elena@example.com" } });
+    enterGuestDetails();
     fireEvent.click(screen.getByRole("button", { name: "Подтвердить запись" }));
 
     expect((await screen.findByRole("alert")).textContent).toMatch(/это время уже занято/i);
     await waitFor(() => expect(getAvailability).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "09:30 — 10:00" })).toBeTruthy();
-    expect((screen.getByLabelText("Имя") as HTMLInputElement).value).toBe("Елена");
-    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("elena@example.com");
+    expectGuestDetailsPreserved();
     expect(screen.getByText(/потеряны.*перезапуска/i)).toBeTruthy();
   });
 
@@ -538,8 +548,7 @@ describe("Booking availability filter", () => {
 
     fireEvent.click(await screen.findByRole("checkbox", { name: filterLabel }));
     fireEvent.click(screen.getByRole("button", { name: "09:00 — 09:30" }));
-    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Елена" } });
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "elena@example.com" } });
+    enterGuestDetails();
     fireEvent.click(screen.getByRole("button", { name: "Подтвердить запись" }));
   }
 
@@ -548,8 +557,7 @@ describe("Booking availability filter", () => {
     expect(screen.getByText("Выберите время из обновлённого списка слотов.")).toBeTruthy();
     const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Подтвердить запись" });
     expect(submit.disabled).toBe(true);
-    expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("Елена");
-    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("elena@example.com");
+    expectGuestDetailsPreserved();
   }
 
   it("keeps the filter and guest details when a slot conflict refreshes mixed availability", async () => {
@@ -622,15 +630,13 @@ describe("Booking availability filter", () => {
   it("keeps the booking form intact while filtering and lets the guest choose another slot", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "09:00 — 09:30" }));
-    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Елена" } });
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "elena@example.com" } });
+    enterGuestDetails();
 
     const filter = screen.getByRole("checkbox", { name: filterLabel });
     fireEvent.click(filter);
     expect(screen.queryByRole("heading", { name: "четверг, 24 декабря" })).toBeNull();
     expect(screen.getByRole("button", { name: "09:00 — 09:30", pressed: true })).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("Елена");
-    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("elena@example.com");
+    expectGuestDetailsPreserved();
 
     fireEvent.click(screen.getByRole("button", { name: "11:00 — 11:30" }));
     expect(screen.getByRole("button", { name: "11:00 — 11:30", pressed: true })).toBeTruthy();
@@ -638,8 +644,7 @@ describe("Booking availability filter", () => {
     fireEvent.click(filter);
     expect(screen.getByRole("heading", { name: "четверг, 24 декабря" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "11:00 — 11:30", pressed: true })).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("Елена");
-    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("elena@example.com");
+    expectGuestDetailsPreserved();
   });
 
   it("shows all dates again when the guest changes the meeting type", async () => {
