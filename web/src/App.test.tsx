@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
@@ -139,6 +139,9 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: /доступные слоты/i })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "09:00 — 09:45" })).toBeTruthy();
+    expect(
+      screen.queryByRole("checkbox", { name: "Скрывать дни без свободных слотов" }),
+    ).toBeNull();
     expect(screen.getByText(/Europe\/Moscow/)).toBeTruthy();
     expect(getAvailability).toHaveBeenCalledWith("intro-call");
     expect(screen.queryByRole("button", { name: /подтвердить запись/i })).toBeNull();
@@ -457,5 +460,125 @@ describe("App", () => {
       "Тип встречи с таким идентификатором уже существует.",
     );
     expect(screen.getByText("Выберите уникальный идентификатор.")).toBeTruthy();
+  });
+});
+
+describe("Booking availability filter", () => {
+  const filterLabel = "Скрывать дни без свободных слотов";
+  const mixedAvailability = {
+    timeZone: "Europe/Moscow",
+    dates: [
+      {
+        date: "2026-12-23",
+        slots: [
+          { startsAt: "2026-12-23T09:00:00+03:00", endsAt: "2026-12-23T09:30:00+03:00" },
+          { startsAt: "2026-12-23T09:30:00+03:00", endsAt: "2026-12-23T10:00:00+03:00" },
+        ],
+      },
+      { date: "2026-12-24", slots: [] },
+      {
+        date: "2026-12-25",
+        slots: [{ startsAt: "2026-12-25T11:00:00+03:00", endsAt: "2026-12-25T11:30:00+03:00" }],
+      },
+      { date: "2026-12-26", slots: [] },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.mocked(listMeetingTypes).mockResolvedValue([
+      { id: "intro-call", name: "Знакомство", description: "", durationMinutes: 30 },
+      { id: "follow-up", name: "Продолжение", description: "", durationMinutes: 30 },
+    ]);
+    vi.mocked(getAvailability).mockResolvedValue(mixedAvailability);
+    window.history.replaceState({}, "", "/booking?meetingTypeId=intro-call");
+  });
+
+  it("hides every empty date and restores the original order without reloading slots", async () => {
+    render(<App />);
+
+    const filter = await screen.findByRole<HTMLInputElement>("checkbox", { name: filterLabel });
+    const availability = within(screen.getByRole("region", { name: "Доступные слоты" }));
+    const dateNames = () =>
+      availability.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    const slotNames = () => availability.getAllByRole("button").map((button) => button.textContent);
+    const allDates = [
+      "среда, 23 декабря",
+      "четверг, 24 декабря",
+      "пятница, 25 декабря",
+      "суббота, 26 декабря",
+    ];
+    const allSlots = ["09:00 — 09:30", "09:30 — 10:00", "11:00 — 11:30"];
+
+    expect(filter.checked).toBe(false);
+    filter.focus();
+    expect(document.activeElement).toBe(filter);
+    expect(dateNames()).toEqual(allDates);
+    expect(availability.getAllByText("Нет свободных слотов в этот день.")).toHaveLength(2);
+    expect(slotNames()).toEqual(allSlots);
+
+    fireEvent.click(filter);
+
+    expect(filter.checked).toBe(true);
+    expect(dateNames()).toEqual(["среда, 23 декабря", "пятница, 25 декабря"]);
+    expect(slotNames()).toEqual(allSlots);
+
+    fireEvent.click(filter);
+
+    expect(filter.checked).toBe(false);
+    expect(dateNames()).toEqual(allDates);
+    expect(slotNames()).toEqual(allSlots);
+    expect(getAvailability).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the booking form intact while filtering and lets the guest choose another slot", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "09:00 — 09:30" }));
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Елена" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "elena@example.com" } });
+
+    const filter = screen.getByRole("checkbox", { name: filterLabel });
+    fireEvent.click(filter);
+    expect(screen.queryByRole("heading", { name: "четверг, 24 декабря" })).toBeNull();
+    expect(screen.getByRole("button", { name: "09:00 — 09:30", pressed: true })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("Елена");
+    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("elena@example.com");
+
+    fireEvent.click(screen.getByRole("button", { name: "11:00 — 11:30" }));
+    expect(screen.getByRole("button", { name: "11:00 — 11:30", pressed: true })).toBeTruthy();
+
+    fireEvent.click(filter);
+    expect(screen.getByRole("heading", { name: "четверг, 24 декабря" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "11:00 — 11:30", pressed: true })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("Елена");
+    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("elena@example.com");
+  });
+
+  it("shows all dates again when the guest changes the meeting type", async () => {
+    const { rerender } = render(<App />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: filterLabel }));
+
+    const nextMeeting = screen.getByRole<HTMLAnchorElement>("link", {
+      name: "Выбрать Продолжение",
+    });
+    window.history.pushState({}, "", nextMeeting.href);
+    rerender(<App />);
+
+    const filter = await screen.findByRole<HTMLInputElement>("checkbox", { name: filterLabel });
+    expect(filter.checked).toBe(false);
+    expect(screen.getByRole("heading", { name: "четверг, 24 декабря" })).toBeTruthy();
+    expect(getAvailability).toHaveBeenLastCalledWith("follow-up");
+  });
+
+  it("starts with all dates visible when the booking page is loaded again", async () => {
+    const { unmount } = render(<App />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: filterLabel }));
+    expect(screen.queryByRole("heading", { name: "четверг, 24 декабря" })).toBeNull();
+    unmount();
+
+    render(<App />);
+
+    const filter = await screen.findByRole<HTMLInputElement>("checkbox", { name: filterLabel });
+    expect(filter.checked).toBe(false);
+    expect(screen.getByRole("heading", { name: "четверг, 24 декабря" })).toBeTruthy();
   });
 });
