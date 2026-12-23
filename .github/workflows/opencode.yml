@@ -186,11 +186,12 @@ jobs:
               prompt+=$'\n'
               prompt+=$(cat <<'EOF'
           Use the to-spec skill. Read .opencode/skills/to-spec/SKILL.md if needed.
-          Synthesize the decisions already made in the source discussion. Use the skill's template
+          Synthesize the expected behavior recorded in the source discussion. Preserve any distinction
+          between confirmed decisions and a draft awaiting maintainer approval. Use the skill's template
           and domain terms. Identify the primary, negative and adjacent scenarios, the agreed test
           boundary and any reviewed ticket breakdown and dependencies.
           Return exactly one JSON object {"title":"...","body":"Markdown"}. The runner publishes it.
-          If the discussion has no maintainer-confirmed behavior, return {"error":"What needs clarification"}.
+          If behavior or test boundaries are still unclear, return {"error":"What needs clarification"}.
           EOF
               )
               ;;
@@ -198,11 +199,12 @@ jobs:
               prompt+=$'\n'
               prompt+=$(cat <<'EOF'
           Use the to-tickets skill. Read .opencode/skills/to-tickets/SKILL.md if needed.
-          Use the specification and the breakdown approved in the source discussion. Follow the
+          Use the specification and the reviewed breakdown in the source discussion. Follow the
           skill's issue template, slice by verifiable behavior and keep blockers first.
           Return exactly one JSON object {"tickets":[{"title":"...","body":"Markdown","blocked_by":[]}]}.
           Use 1-based indexes of earlier tickets in blocked_by. The runner links and publishes the tickets.
-          If no maintainer approved the breakdown, return {"error":"What needs clarification"}.
+          The tickets are published for human approval. If the breakdown is still unclear,
+          return {"error":"What needs clarification"}.
           EOF
               )
               prompt+=$'\nSpecification data (JSON):\n'
