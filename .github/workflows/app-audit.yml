@@ -62,6 +62,7 @@ jobs:
       - name: Ask OpenCode to triage the report
         timeout-minutes: 10
         env:
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           mkdir -p "$RUNNER_TEMP/audit-agent"
@@ -93,7 +94,7 @@ jobs:
             printf '\nСуществующие issues (JSON)\n'
             cat "$RUNNER_TEMP/audit-issues.json"
           } > "$RUNNER_TEMP/audit-prompt.md"
-          opencode --standalone run --model opencode/deepseek-v4.1-flash-free --agent app-audit --format json \
+          opencode --standalone run --model "$OPENCODE_MODEL" --agent app-audit --format json \
             < "$RUNNER_TEMP/audit-prompt.md" > "$AUDIT_DIR/opencode.jsonl"
           jq -ers '
             if any(.[]; .type == "error") then error("OpenCode reported a session error")
