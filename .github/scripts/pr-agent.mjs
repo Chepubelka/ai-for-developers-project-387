@@ -1,9 +1,10 @@
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   TRUSTED_ASSOCIATIONS,
   WRITE_PERMISSIONS,
+  commandRun,
   commitAndPush,
   conventionalSubject,
   CONFIG_FILES,
@@ -114,6 +115,41 @@ function reply(env, event, body) {
   }
 }
 
+const INSTRUCTION_FILES = ["opencode.json", "AGENTS.md"];
+const INSTRUCTION_DIR = "docs/agents";
+
+function prepareInstructions(env, [trusted]) {
+  for (const file of INSTRUCTION_FILES) cpSync(join(trusted, file), file);
+  rmSync(INSTRUCTION_DIR, { recursive: true, force: true });
+  cpSync(join(trusted, INSTRUCTION_DIR), INSTRUCTION_DIR, { recursive: true });
+  const extras = commandRun("git", [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+    "--",
+    INSTRUCTION_DIR,
+  ])
+    .split("\0")
+    .filter(Boolean);
+  writeFileSync(join(env.RUNNER_TEMP, "trusted-extra.json"), JSON.stringify(extras));
+}
+
+function restoreInstructions(env) {
+  for (const path of [...INSTRUCTION_FILES, INSTRUCTION_DIR]) {
+    try {
+      commandRun("git", ["checkout", "HEAD", "--", path], { stdio: "ignore" });
+    } catch {
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+  for (const extra of JSON.parse(
+    readFileSync(join(env.RUNNER_TEMP, "trusted-extra.json"), "utf8"),
+  )) {
+    rmSync(extra, { force: true });
+  }
+}
+
 function checkConfig(env) {
   const changed = filesChangedByPullRequest(env.GITHUB_REPOSITORY, env.PR_NUMBER).filter((file) =>
     CONFIG_FILES.test(file),
@@ -163,8 +199,18 @@ function publish(env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const modes = { authorize, prompt, publish, "check-config": checkConfig };
+  const modes = {
+    authorize,
+    prompt,
+    publish,
+    "check-config": checkConfig,
+    "prepare-instructions": prepareInstructions,
+    "restore-instructions": restoreInstructions,
+  };
   const mode = modes[process.argv[2]];
-  if (!mode) throw new Error("Usage: pr-agent.mjs authorize|prompt|check-config|publish");
-  mode(process.env);
+  if (!mode)
+    throw new Error(
+      "Usage: pr-agent.mjs authorize|prompt|check-config|prepare-instructions|restore-instructions|publish",
+    );
+  mode(process.env, process.argv.slice(3));
 }
