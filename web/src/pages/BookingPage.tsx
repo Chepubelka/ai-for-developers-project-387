@@ -143,6 +143,7 @@ export default function BookingPage() {
   }
 
   const datesWithSlots = availability?.dates.filter((date) => date.slots.length > 0) ?? [];
+  const hasEmptyDates = availability !== null && datesWithSlots.length < availability.dates.length;
 
   return (
     <SiteFrame>
@@ -248,7 +249,7 @@ export default function BookingPage() {
               ) : availability ? (
                 datesWithSlots.length > 0 ? (
                   <>
-                    {datesWithSlots.length < availability.dates.length ? (
+                    {hasEmptyDates ? (
                       <label className="mb-4 flex w-fit cursor-pointer items-center gap-2 text-sm font-medium">
                         <input
                           checked={hideEmptyDates}
