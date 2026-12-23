@@ -8,7 +8,8 @@
 - Setup: `mise trust`, then `mise install --locked` and `mise run install`.
 - Run locally: `mise run dev`; daemons use ports 8080 (API) and 5173 (web), with Vite proxying `/api` to the API. Inspect/stop them with `mise daemons status` / `mise daemons stop`.
 - `mise run check` is the canonical quality gate and the command used by CI. It checks the tool lock, validates hk, regenerates and checks API artifacts, then runs lint, typecheck, tests, and builds.
-- Run lint separately with `mise run lint`. Focused tests include `mise run test:backend`, `mise run test:smoke`, `mise run test:web`, and `mise run test:sdk`. To run the Go health contract test alone: `cd backend && go test ./internal/health/adapters/httpapi -run TestHealthEndpointMatchesContract`.
+- Run lint separately with `mise run lint`. Focused tests include `mise run test:backend`, `mise run test:smoke`, `mise run test:web`, `mise run test:sdk`, and `mise run test:contract`.
+- Run the browser booking flow with `mise run test:e2e` and regenerate API artifacts with `mise run generate`.
 - Install local Git hooks with `mise exec -- hk install --mise`.
 
 ## Rules
@@ -18,6 +19,8 @@
 - Every implementation commit must reference its GitHub issue in the subject, e.g. `feat: create meeting type (#10)`.
 
 ## Agent skills
+
+GitHub Actions restores the 39 skills from the first project's pinned `mattpocock/skills` revision into `.opencode/skills/`. Invocation and secret setup are documented in [README.md](README.md#агент-opencode-в-github-issues).
 
 ### Issue tracker
 
