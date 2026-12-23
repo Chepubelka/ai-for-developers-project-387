@@ -1085,7 +1085,7 @@ if (args[0] !== "api") process.exit(2);
 if (args.includes("POST")) {
   const data = JSON.parse(readFileSync(0, "utf8"));
   const number = Math.max(41, ...issues.map(issue => issue.number)) + 1;
-  const issue = { ...data, number, html_url: "https://github.com/o/r/issues/" + number, state: "open" };
+  const issue = { ...data, number, html_url: "https://github.com/o/r/issues/" + number, state: "open", user: { login: "github-actions[bot]", type: "Bot" } };
   issues.push(issue);
   writeFileSync(store, JSON.stringify(issues));
   console.log(JSON.stringify(issue));
@@ -1140,6 +1140,7 @@ if (args.includes("POST")) {
       await writeFile(answer, JSON.stringify({ summary: "Итог аудита", findings }));
       return run({}, "publish", report, answer);
     },
+    issues: () => run({}, "issues"),
     store: (issues) => writeFile(issueStore, JSON.stringify(issues)),
     stored: () => JSON.parse(readFileSync(issueStore, "utf8")),
   };
@@ -1207,10 +1208,13 @@ test("an unrelated or training issue cannot suppress a live finding", async (t) 
   const unrelated = {
     number: 15,
     html_url: "https://github.com/o/r/issues/15",
-    title: "В фильтре показываются дни без слотов",
-    body: "",
+    title: "[Аудит] Недоступна страница бронирования",
+    body: "<!-- app-audit:health -->\n<!-- app-audit:booking -->",
+    user: { login: "reporter", type: "User" },
+    author_association: "NONE",
   };
   await audit.store([unrelated, ...audit.stored()]);
+  assert.deepEqual(audit.issues().find(({ number }) => number === 15).auditFindings, []);
   const publication = await audit.publish(report, [
     { id: "health", existingIssue: 42 },
     { id: "booking", existingIssue: 15 },
@@ -1232,6 +1236,10 @@ test("application audits share daily and manual triggers, permissions and a repo
   });
   const job = workflow.jobs.audit;
   assert.equal(job["timeout-minutes"], 20);
+  assert.equal(
+    job.if,
+    "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+  );
   assert.deepEqual(job.permissions, { contents: "read", issues: "write" });
   const [collect, list, agent, publish, upload] = [
     "Collect the audit report",
@@ -1242,6 +1250,10 @@ test("application audits share daily and manual triggers, permissions and a repo
   ].map((name) => job.steps.find((step) => step.name === name));
   assert.equal(collect.env.APP_URL, "${{ vars.APP_URL }}");
   assert.match(list.run, /app-audit\.mjs issues > "\$RUNNER_TEMP\/audit-issues\.json"/);
+  assert.match(collect.run, /AUDIT_DIR="\$RUNNER_TEMP\/app-audit"/);
+  assert.match(collect.run, /collect > "\$AUDIT_DIR\/report\.json"/);
+  assert.match(agent.run, /cat "\$AUDIT_DIR\/report\.json"/);
+  assert.match(agent.run, /> "\$AUDIT_DIR\/agent-answer\.md"/);
   assert.match(agent.run, /cat "\$RUNNER_TEMP\/audit-issues\.json"/);
   assert.match(agent.run, /opencode --standalone run/);
   assert.equal(agent.env.GH_TOKEN, undefined);

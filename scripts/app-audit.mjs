@@ -79,16 +79,27 @@ function isTrainingIssue(issue) {
   return issue.title.startsWith(trainingPrefix) || hasMarker(issue, trainingCheck.id);
 }
 
+function auditTitle(check) {
+  const prefix = check.id === trainingCheck.id ? trainingPrefix : "[Аудит]";
+  return `${prefix} ${check.title}`;
+}
+
+function isPublishedFinding(issue, finding) {
+  return (
+    issue.user?.login === "github-actions[bot]" &&
+    issue.user.type === "Bot" &&
+    issue.title === auditTitle(finding) &&
+    hasMarker(issue, finding.id)
+  );
+}
+
 function issueContext() {
   return listIssues().map((issue) => ({
     number: issue.number,
     title: issue.title,
     state: issue.state,
     auditFindings: [...checks, trainingCheck]
-      .filter(
-        (check) =>
-          hasMarker(issue, check.id) && (check.id === trainingCheck.id) === isTrainingIssue(issue),
-      )
+      .filter((check) => isPublishedFinding(issue, check))
       .map((check) => check.id),
   }));
 }
@@ -121,16 +132,15 @@ function publish(report, answer) {
   const training = report.mode === "training";
   return answer.findings.map(({ id, existingIssue }) => {
     const finding = report.findings.find((entry) => entry.id === id);
-    const title = `${training ? trainingPrefix : "[Аудит]"} ${finding.title}`;
-    const issueByMarker = issues.find(
-      (issue) => isTrainingIssue(issue) === training && hasMarker(issue, id),
-    );
+    const title = auditTitle(finding);
+    const issueByMarker = issues.find((issue) => isPublishedFinding(issue, finding));
     const issueByTitle =
       !training &&
       issues.find(
         (issue) =>
           issue.number === existingIssue &&
           !isTrainingIssue(issue) &&
+          ["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.author_association) &&
           (issue.title === title || issue.title === finding.title),
       );
     const previous = issueByMarker || issueByTitle;
