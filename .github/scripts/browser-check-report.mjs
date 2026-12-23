@@ -18,14 +18,21 @@ export function scenariosOf(report) {
   return found;
 }
 
-export function summarize(report, { headSha, checkedOutSha, runUrl, generatedAt }) {
+export function summarize(
+  report,
+  { headSha, checkedOutSha, playwrightOutcome, runUrl, generatedAt },
+) {
   const scenarios = scenariosOf(report);
   const passed =
-    scenarios.length > 0 && scenarios.every((scenario) => scenario.status === "passed");
+    scenarios.length > 0 &&
+    scenarios.every((scenario) => scenario.status === "passed") &&
+    (report.errors ?? []).length === 0 &&
+    playwrightOutcome === "success";
   return {
     result: passed && headSha === checkedOutSha ? "passed" : "failed",
     headSha,
     checkedOutSha,
+    playwrightOutcome,
     runUrl,
     generatedAt,
     scenarios,
@@ -57,6 +64,7 @@ function main(env, [reportPath, outputPath]) {
   const artifact = summarize(JSON.parse(readFileSync(reportPath, "utf8")), {
     headSha: env.HEAD_SHA,
     checkedOutSha: env.CHECKED_OUT_SHA,
+    playwrightOutcome: env.PLAYWRIGHT_OUTCOME,
     runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     generatedAt: new Date().toISOString(),
   });

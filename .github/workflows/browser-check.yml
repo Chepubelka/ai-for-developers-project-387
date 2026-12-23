@@ -23,8 +23,21 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Record the checked out SHA
-        run: echo "CHECKED_OUT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Check out the base branch reporting script
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Record the checked out SHA and select the reporting script
+        run: |
+          echo "CHECKED_OUT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          report=trusted/.github/scripts/browser-check-report.mjs
+          if [[ ! -f "$report" ]]; then
+            echo "::warning::The base branch has no browser-check-report.mjs yet; using the pull request copy until it reaches the base branch."
+            report=.github/scripts/browser-check-report.mjs
+          fi
+          echo "REPORT_SCRIPT=$GITHUB_WORKSPACE/$report" >> "$GITHUB_ENV"
       - uses: jdx/mise-action@v5.6.2
         with:
           version: 2026.12.14
@@ -44,13 +57,15 @@ jobs:
         run: mise exec -- pnpm exec playwright test --reporter=list,json
       - name: Write the browser check artifact
         if: always()
+        env:
+          PLAYWRIGHT_OUTCOME: ${{ steps.scenarios.outcome }}
         run: |
           mkdir -p browser-check
           if [[ ! -f "$RUNNER_TEMP/playwright.json" ]]; then
             echo '{"suites":[]}' > "$RUNNER_TEMP/playwright.json"
           fi
           status=0
-          node .github/scripts/browser-check-report.mjs "$RUNNER_TEMP/playwright.json" browser-check/browser-check.json || status=$?
+          node "$REPORT_SCRIPT" "$RUNNER_TEMP/playwright.json" browser-check/browser-check.json || status=$?
           cat browser-check/browser-check.json >> "$GITHUB_STEP_SUMMARY"
           [[ -d test-results ]] && cp -R test-results browser-check/test-results
           exit "$status"
