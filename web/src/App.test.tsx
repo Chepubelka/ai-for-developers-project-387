@@ -700,3 +700,124 @@ describe("Booking availability filter", () => {
     expect(screen.getByRole("heading", { name: "четверг, 24 декабря" })).toBeTruthy();
   });
 });
+
+describe("Booking confirmation time copying", () => {
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const expectedTime = "среда, 23 декабря, 09:00 — 09:30 · Europe/Moscow";
+
+  const bookingResponse = {
+    meetingTypeId: "intro-call",
+    meetingTypeName: "Знакомство",
+    startsAt: "2026-12-23T09:00:00+03:00",
+    endsAt: "2026-12-23T09:30:00+03:00",
+    name: guestDetails.name,
+    email: guestDetails.email,
+  };
+
+  function setClipboard(writeText?: () => Promise<void>) {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: writeText ? { writeText } : undefined,
+    });
+  }
+
+  function mockBookingFlow() {
+    vi.mocked(listMeetingTypes).mockResolvedValue([
+      {
+        id: "intro-call",
+        name: "Знакомство",
+        description: "Короткий вводный разговор",
+        durationMinutes: 30,
+      },
+    ]);
+    vi.mocked(getAvailability).mockResolvedValue({
+      timeZone: "Europe/Moscow",
+      dates: [
+        {
+          date: "2026-12-23",
+          slots: [
+            {
+              startsAt: "2026-12-23T09:00:00+03:00",
+              endsAt: "2026-12-23T09:30:00+03:00",
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(createBooking).mockResolvedValue(bookingResponse);
+    window.history.replaceState({}, "", "/booking?meetingTypeId=intro-call");
+  }
+
+  async function renderConfirmedBooking() {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "09:00 — 09:30" }));
+    enterGuestDetails();
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить запись" }));
+    await screen.findByRole("heading", { name: /запись подтверждена/i });
+  }
+
+  afterEach(() => {
+    if (clipboardDescriptor) {
+      Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    } else {
+      delete (navigator as { clipboard?: Clipboard }).clipboard;
+    }
+  });
+
+  it("copies the confirmed date, time range and time zone and shows success", async () => {
+    const writeText = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    setClipboard(writeText);
+    mockBookingFlow();
+
+    await renderConfirmedBooking();
+
+    expect(screen.getByText(expectedTime)).toBeTruthy();
+    const copyButton = screen.getByRole("button", { name: "Скопировать время" });
+    fireEvent.click(copyButton);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expectedTime));
+    expect(await screen.findByText(/время скопировано/i)).toBeTruthy();
+    expect(screen.getByText(expectedTime)).toBeTruthy();
+    expect(screen.queryByText(/выделите время и скопируйте его вручную/i)).toBeNull();
+  });
+
+  it("offers manual copying when the Clipboard API rejects the request", async () => {
+    const writeText = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("denied"));
+    setClipboard(writeText);
+    mockBookingFlow();
+
+    await renderConfirmedBooking();
+    fireEvent.click(screen.getByRole("button", { name: "Скопировать время" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expectedTime));
+    expect(await screen.findByText(/выделите время и скопируйте его вручную/i)).toBeTruthy();
+    expect(screen.queryByText(/время скопировано/i)).toBeNull();
+    expect(screen.getByText(expectedTime)).toBeTruthy();
+    expect(screen.getByText(guestDetails.name)).toBeTruthy();
+    expect(screen.getByText(guestDetails.email)).toBeTruthy();
+  });
+
+  it("offers manual copying when the Clipboard API is unavailable", async () => {
+    setClipboard();
+    mockBookingFlow();
+
+    await renderConfirmedBooking();
+    fireEvent.click(screen.getByRole("button", { name: "Скопировать время" }));
+
+    expect(await screen.findByText(/выделите время и скопируйте его вручную/i)).toBeTruthy();
+    expect(screen.queryByText(/время скопировано/i)).toBeNull();
+    expect(screen.getByText(expectedTime)).toBeTruthy();
+  });
+
+  it("does not offer the copy action before the booking is confirmed", async () => {
+    mockBookingFlow();
+
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "09:00 — 09:30" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Скопировать время" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "09:00 — 09:30" }));
+    expect(screen.getByRole("button", { name: "Подтвердить запись" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Скопировать время" })).toBeNull();
+  });
+});

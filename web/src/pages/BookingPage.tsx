@@ -16,6 +16,13 @@ import type {
 } from "../client";
 import { formatAvailabilityDate, formatSlotTime } from "../lib/date-time";
 
+function formatConfirmationTime(confirmation: BookingResponse) {
+  const date = formatAvailabilityDate(confirmation.startsAt.slice(0, 10));
+  const start = formatSlotTime(confirmation.startsAt);
+  const end = formatSlotTime(confirmation.endsAt);
+  return `${date}, ${start} — ${end} · Europe/Moscow`;
+}
+
 export default function BookingPage() {
   const [meetingTypes, setMeetingTypes] = useState<MeetingTypeResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -32,6 +39,7 @@ export default function BookingPage() {
   const [bookingError, setBookingError] = useState("");
   const [bookingFieldErrors, setBookingFieldErrors] = useState<BookingErrorResponse["fields"]>({});
   const [confirmation, setConfirmation] = useState<BookingResponse | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<"" | "success" | "manual">("");
 
   useEffect(() => {
     let active = true;
@@ -61,6 +69,7 @@ export default function BookingPage() {
   const selectedMeetingType = meetingTypes.find(
     (meetingType) => meetingType.id === selectedMeetingTypeId,
   );
+  const confirmationTimeText = confirmation ? formatConfirmationTime(confirmation) : "";
 
   useEffect(() => {
     if (!selectedMeetingType) {
@@ -74,6 +83,7 @@ export default function BookingPage() {
     setSelectedSlot(null);
     setIsBookingFormVisible(false);
     setConfirmation(null);
+    setCopyFeedback("");
     setIsAvailabilityLoading(true);
     getAvailability(selectedMeetingType.id)
       .then((result) => {
@@ -116,6 +126,7 @@ export default function BookingPage() {
         email: guestEmail.trim(),
       });
       setConfirmation(result);
+      setCopyFeedback("");
       setSelectedSlot(null);
       setIsBookingFormVisible(false);
     } catch (error) {
@@ -139,6 +150,24 @@ export default function BookingPage() {
       }
     } finally {
       setIsBooking(false);
+    }
+  }
+
+  async function handleCopyTime() {
+    if (!confirmation) {
+      return;
+    }
+
+    if (typeof navigator.clipboard?.writeText !== "function") {
+      setCopyFeedback("manual");
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(confirmationTimeText);
+      setCopyFeedback("success");
+    } catch {
+      setCopyFeedback("manual");
     }
   }
 
@@ -409,11 +438,7 @@ export default function BookingPage() {
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Время</dt>
-                  <dd className="mt-1 font-medium">
-                    {formatAvailabilityDate(confirmation.startsAt.slice(0, 10))},{" "}
-                    {formatSlotTime(confirmation.startsAt)} — {formatSlotTime(confirmation.endsAt)}{" "}
-                    · Europe/Moscow
-                  </dd>
+                  <dd className="mt-1 font-medium">{confirmationTimeText}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Гость</dt>
@@ -424,6 +449,21 @@ export default function BookingPage() {
                   <dd className="mt-1 font-medium">{confirmation.email}</dd>
                 </div>
               </dl>
+              <button
+                className={`${buttonVariants({ variant: "outline", size: "sm" })} mt-4`}
+                onClick={handleCopyTime}
+                type="button"
+              >
+                Скопировать время
+              </button>
+              {copyFeedback === "success" ? (
+                <p className="mt-3 text-sm font-medium text-primary">Время скопировано.</p>
+              ) : copyFeedback === "manual" ? (
+                <p className="mt-3 text-sm text-muted-foreground">
+                  Не удалось скопировать время автоматически. Выделите время и скопируйте его
+                  вручную.
+                </p>
+              ) : null}
             </section>
           ) : null}
 
