@@ -590,6 +590,30 @@ describe("Booking availability filter", () => {
     expectBookingFormPreserved();
   });
 
+  it("does not offer the filter when every date has slots", async () => {
+    vi.mocked(getAvailability).mockResolvedValue({
+      timeZone: "Europe/Moscow",
+      dates: mixedAvailability.dates.map((date, index) => ({
+        ...date,
+        slots: date.slots.length
+          ? date.slots
+          : [
+              {
+                startsAt: `2026-12-2${3 + index}T14:00:00+03:00`,
+                endsAt: `2026-12-2${3 + index}T14:30:00+03:00`,
+              },
+            ],
+      })),
+    });
+
+    render(<App />);
+
+    const availability = within(await screen.findByRole("region", { name: "Доступные слоты" }));
+    expect(await availability.findAllByRole("heading", { level: 3 })).toHaveLength(4);
+    expect(availability.queryByRole("checkbox")).toBeNull();
+    expect(availability.queryByText("Нет свободных слотов в этот день.")).toBeNull();
+  });
+
   it("hides every empty date and restores the original order without reloading slots", async () => {
     render(<App />);
 
