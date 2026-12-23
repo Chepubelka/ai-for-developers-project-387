@@ -1,0 +1,25 @@
+amends "hk:/Config.pkl"
+
+hooks {
+  ["check"] {
+    steps {
+      ["project-check"] {
+        check = "mise run check"
+      }
+    }
+  }
+  ["pre-commit"] {
+    steps {
+      ["project-check"] {
+        check = "mise run check"
+      }
+    }
+  }
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] {
+        check = "hk util check-conventional-commit {{commit_msg_file}}"
+      }
+    }
+  }
+}

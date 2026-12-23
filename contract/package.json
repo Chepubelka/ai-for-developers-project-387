@@ -1,0 +1,14 @@
+{
+  "name": "@call-booking/contract",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "tsp compile ."
+  },
+  "devDependencies": {
+    "@typespec/compiler": "1.19.0",
+    "@typespec/http": "1.19.0",
+    "@typespec/openapi": "1.19.0",
+    "@typespec/openapi3": "1.19.0"
+  }
+}

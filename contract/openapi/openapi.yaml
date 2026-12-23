@@ -1,0 +1,354 @@
+openapi: 3.1.0
+info:
+  title: Call Booking API
+  version: 0.0.0
+tags: []
+paths:
+  /api/admin/bookings:
+    get:
+      operationId: listAdminBookings
+      summary: List upcoming bookings for the calendar owner.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BookingResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingErrorResponse'
+  /api/admin/meeting-types:
+    post:
+      operationId: createAdminMeetingType
+      summary: Create a meeting type for the calendar owner.
+      parameters: []
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetingTypeResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMeetingTypeRequest'
+  /api/availability:
+    get:
+      operationId: getAvailability
+      summary: List available meeting slots for a guest.
+      parameters:
+        - name: meetingTypeId
+          in: query
+          required: true
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvailabilityResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/bookings:
+    post:
+      operationId: createGuestBooking
+      summary: Create a booking as a guest.
+      parameters: []
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingErrorResponse'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingErrorResponse'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingErrorResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+  /api/meeting-types:
+    get:
+      operationId: listGuestMeetingTypes
+      summary: List meeting types available to guests.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MeetingTypeResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /health:
+    get:
+      operationId: getHealth
+      summary: Check that the API is ready.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+components:
+  schemas:
+    AvailabilityDate:
+      type: object
+      required:
+        - date
+        - slots
+      properties:
+        date:
+          type: string
+          format: date
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/AvailabilitySlot'
+    AvailabilityResponse:
+      type: object
+      required:
+        - timeZone
+        - dates
+      properties:
+        timeZone:
+          type: string
+        dates:
+          type: array
+          items:
+            $ref: '#/components/schemas/AvailabilityDate'
+    AvailabilitySlot:
+      type: object
+      required:
+        - startsAt
+        - endsAt
+      properties:
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+    BookingErrorResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+        fields:
+          $ref: '#/components/schemas/BookingFieldErrors'
+    BookingFieldErrors:
+      type: object
+      properties:
+        meetingTypeId:
+          type: string
+        startsAt:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+    BookingResponse:
+      type: object
+      required:
+        - meetingTypeId
+        - meetingTypeName
+        - startsAt
+        - endsAt
+        - name
+        - email
+      properties:
+        meetingTypeId:
+          type: string
+        meetingTypeName:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        name:
+          type: string
+        email:
+          type: string
+    CreateBookingRequest:
+      type: object
+      required:
+        - meetingTypeId
+        - startsAt
+        - name
+        - email
+      properties:
+        meetingTypeId:
+          type: string
+          minLength: 1
+        startsAt:
+          type: string
+          format: date-time
+          x-go-type: string
+        name:
+          type: string
+          pattern: ^\p{White_Space}*(?=[\s\S]{1,30}\p{White_Space}*$)\p{L}(?:\p{L}|[ '’-]\p{L})*\p{White_Space}*$
+        email:
+          type: string
+          minLength: 1
+          maxLength: 50
+          format: email
+          x-go-type: string
+    CreateMeetingTypeRequest:
+      type: object
+      required:
+        - id
+        - name
+        - durationMinutes
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[a-z0-9]+(?:-[a-z0-9]+)*$
+        name:
+          type: string
+          pattern: ^\p{White_Space}*(?=[\s\S]{1,100}\p{White_Space}*$)[^\p{White_Space}](?:[\s\S]{0,98}[^\p{White_Space}])?\p{White_Space}*$
+        description:
+          type: string
+          maxLength: 500
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 15
+          maximum: 480
+    ErrorResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+        fields:
+          $ref: '#/components/schemas/MeetingTypeFieldErrors'
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+    MeetingTypeFieldErrors:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        durationMinutes:
+          type: string
+    MeetingTypeResponse:
+      type: object
+      required:
+        - id
+        - name
+        - description
+        - durationMinutes
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        durationMinutes:
+          type: integer
+          format: int32
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local development server
+    variables: {}

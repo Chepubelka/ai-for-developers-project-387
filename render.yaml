@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: call-booking
+    runtime: docker
+    plan: free
+    healthCheckPath: /health

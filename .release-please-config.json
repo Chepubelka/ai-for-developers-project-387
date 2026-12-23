@@ -1,0 +1,21 @@
+{
+  "packages": {
+    "backend": {
+      "component": "backend",
+      "initial-version": "0.1.0",
+      "release-type": "go"
+    },
+    "contract": {
+      "component": "api-contract",
+      "initial-version": "0.1.0",
+      "release-type": "node"
+    },
+    "web": {
+      "component": "web",
+      "exclude-paths": ["web/src/client"],
+      "initial-version": "0.1.0",
+      "release-type": "node"
+    }
+  },
+  "separate-pull-requests": true
+}

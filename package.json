@@ -1,0 +1,12 @@
+{
+  "name": "call-booking",
+  "private": true,
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "generate": "pnpm --filter @call-booking/contract generate && pnpm --filter @call-booking/web generate:sdk"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "yaml": "2.9.1"
+  }
+}

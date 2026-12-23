@@ -1,0 +1,156 @@
+min_version = "2026.12.14"
+
+[settings]
+experimental = true
+
+[tools]
+go = "1.25.4"
+node = "24.22.0"
+pnpm = "12.30.1"
+golangci-lint = "2.16.0"
+hk = "2.18.0"
+pitchfork = "2.25.0"
+
+[env]
+API_ADDR = "127.0.0.1:8080"
+API_URL = "http://127.0.0.1:8080"
+
+[hooks]
+postinstall = { task = "install" }
+
+[tasks.install]
+description = "Install JavaScript workspace dependencies"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.generate]
+description = "Generate OpenAPI, the frontend SDK, and the Go HTTP API from TypeSpec"
+run = ["pnpm run generate", "mise run generate:server"]
+
+[tasks."generate:server"]
+description = "Generate Go HTTP handlers and models from OpenAPI"
+dir = "backend"
+run = "go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.2 -generate types,std-http-server -package apicontract -o internal/apicontract/server.gen.go ../contract/openapi/openapi.yaml"
+
+[tasks."check:generated"]
+description = "Regenerate API artifacts and fail if they differ from the working copy"
+run = '''
+set -eu
+snapshot=$(mktemp -d)
+trap 'rm -rf "$snapshot"' EXIT
+artifacts="contract/openapi web/src/client backend/internal/apicontract/server.gen.go"
+for artifact in $artifacts; do
+  if [ -e "$artifact" ]; then
+    mkdir -p "$snapshot/$(dirname "$artifact")"
+    cp -R "$artifact" "$snapshot/$artifact"
+  fi
+done
+
+mise run generate
+
+status=0
+for artifact in $artifacts; do
+  if [ -e "$snapshot/$artifact" ]; then
+    diff -ru "$snapshot/$artifact" "$artifact" || status=1
+  else
+    printf 'Generated artifact was missing: %s\n' "$artifact" >&2
+    status=1
+  fi
+done
+exit "$status"
+'''
+
+[tasks."lint:backend"]
+description = "Lint and format-check the Go backend"
+dir = "backend"
+run = "golangci-lint run && golangci-lint fmt --diff"
+
+[tasks."lint:web"]
+description = "Lint and format-check the frontend"
+run = "pnpm --filter @call-booking/web lint"
+
+[tasks."lint:scripts"]
+description = "Lint and format-check test scripts and browser E2E configuration"
+run = "pnpm --filter @call-booking/web exec oxlint {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs && pnpm --filter @call-booking/web exec oxfmt --check {{config_root}}/scripts/smoke.mjs {{config_root}}/scripts/contract.test.mjs {{config_root}}/playwright.config.mjs {{config_root}}/e2e/booking.spec.mjs"
+
+[tasks.lint]
+description = "Run backend and frontend linters"
+depends = ["lint:backend", "lint:web", "lint:scripts"]
+
+[tasks.typecheck]
+description = "Check frontend TypeScript types"
+run = "pnpm --filter @call-booking/web typecheck"
+
+[tasks."test:backend"]
+description = "Run Go tests"
+dir = "backend"
+run = "go test ./..."
+
+[tasks."test:web"]
+description = "Run frontend component tests"
+run = "pnpm --filter @call-booking/web test --exclude src/api-sdk.test.ts"
+
+[tasks."test:sdk"]
+description = "Verify that frontend API adapters use the generated SDK operations"
+run = "pnpm --filter @call-booking/web test src/api-sdk.test.ts"
+
+[tasks."test:smoke"]
+description = "Start the API and verify guest availability, booking, and meeting-type endpoints"
+run = "node scripts/smoke.mjs"
+
+[tasks."test:contract"]
+description = "Verify generated OpenAPI constraints for meeting-type and guest names"
+run = "node --test scripts/contract.test.mjs"
+
+[tasks."install:browser"]
+description = "Install the Chromium browser used by the live browser E2E test"
+run = "pnpm exec playwright install chromium"
+
+[tasks."test:e2e"]
+description = "Run the booking flow in Chromium against the live API and web application"
+depends = ["install:browser"]
+run = "pnpm exec playwright test"
+
+[tasks.test]
+description = "Run backend, frontend, SDK, API contract, smoke, and live browser E2E tests"
+depends = ["test:backend", "test:web", "test:sdk", "test:contract", "test:smoke", "test:e2e"]
+
+[tasks."build:backend"]
+description = "Build the Go backend"
+dir = "backend"
+run = "go build ./..."
+
+[tasks."build:web"]
+description = "Build the frontend"
+run = "pnpm --filter @call-booking/web build"
+
+[tasks.build]
+description = "Build backend and frontend"
+depends = ["build:backend", "build:web"]
+
+[tasks.check]
+description = "Run all current quality gates"
+run = [
+  "mise lock --check",
+  "hk validate",
+  "mise run check:generated",
+  "mise run lint",
+  "mise run typecheck",
+  "mise run test",
+  "mise run build",
+]
+
+[tasks.dev]
+description = "Start the API and frontend daemons"
+daemons = ["api", "web"]
+
+[daemons.api]
+run = "exec go run ./cmd/api"
+dir = "backend"
+port = 8080
+ready_cmd = { run = "curl -fsS http://127.0.0.1:8080/health", timeout = "2m" }
+
+[daemons.web]
+run = "exec pnpm --filter @call-booking/web dev"
+port = 5173
+ready_port = 5173
+depends = ["api"]

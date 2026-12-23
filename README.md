@@ -1,29 +1,92 @@
 # Календарь звонков (продолжение)
 
 
-[![hexlet-check](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/Chepubelka/ai-for-developers-project-387/actions)
+[![hexlet-check](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/hexlet-check.yml)
+[![CI](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/ci.yml)
 
-Интегрируйте работу агентов в GitHub проект
+[Открыть приложение первого проекта на Railway](https://call-booking-production-053aa903.up.railway.app/booking).
+
+## Описание проекта
+
+«Календарь звонков» — упрощённый сервис бронирования времени по мотивам Cal.com. Владелец календаря один и задан заранее: он создаёт типы встреч с названием, описанием и длительностью и просматривает предстоящие записи. Гость без регистрации выбирает тип встречи, смотрит доступное время и бронирует слот. Авторизации, личных кабинетов и интеграций с внешними календарями нет.
+
+Бронирование доступно на ближайшие 14 календарных дней, начиная с завтрашнего дня. Часы работы владельца — с 09:00 до 17:00, часовой пояс — `Europe/Moscow`; предлагаемые начала встреч идут с шагом 30 минут. Длительность встречи определяется её типом. Нельзя бронировать пересекающиеся интервалы, в том числе для разных типов встреч и при одновременных запросах; новая встреча может начинаться ровно в момент окончания предыдущей.
+
+MVP реализует каталог и административное создание типов встреч, просмотр доступности, создание бронирований и список предстоящих записей владельца. Административная часть не требует входа и предназначена для демонстрации. Email-уведомлений нет.
 
 Учебный проект Хекслета: https://ru.hexlet.io/programs/ai-for-developers
 Как это должно работать: https://files.hexlet.app/a/2ipc5m
 
+В этом репозитории продолжается работа над проектом с интеграцией агентов в GitHub. [Трекер и ссылки на материалы первого проекта](docs/agents/issue-tracker.md).
+
 ## Стек
 
-- Разное
+- Frontend: React, TypeScript, Vite, Tailwind CSS и компоненты shadcn/ui.
+- Контракт API: из TypeSpec генерируется OpenAPI 3.1, а из OpenAPI — TypeScript SDK (`@hey-api/openapi-ts`), Go-модели и HTTP-маршруты (`oapi-codegen`).
+- Backend: Go, HTTP-сервер стандартной библиотеки, слои domain/application/ports/adapters.
+- Инструменты и проверки: mise, hk, pitchfork, golangci-lint, Oxlint/Oxfmt, Vitest.
 
 ## Установка
 
-<!-- Опишите установку: клонирование, зависимости, переменные окружения -->
+Установите [mise](https://mise.jdx.dev/getting-started.html), затем выполните:
 
 ```bash
 git clone https://github.com/Chepubelka/ai-for-developers-project-387.git
 cd ai-for-developers-project-387
+mise trust
+mise install --locked
+mise run install
 ```
 
 ## Использование
 
-<!-- Добавьте примеры запуска и запись asciinema — именно это смотрит работодатель -->
+Запустить локальные backend и frontend:
+
+```bash
+mise run dev
+```
+
+Frontend: http://127.0.0.1:5173
+Backend smoke endpoint: http://127.0.0.1:8080/health
+
+Остановить фоновые процессы:
+
+```bash
+mise daemons stop
+```
+
+Сгенерировать OpenAPI, SDK и Go-код после изменения TypeSpec-контракта.
+
+```bash
+mise run generate
+```
+
+Запустить все текущие проверки (линтеры, проверку типов, тесты, дымовую проверку и сборки):
+
+```bash
+mise run check
+```
+
+Git-хуки hk устанавливаются в текущем клоне командой `mise exec -- hk install --mise`.
+
+## Запуск в Docker
+
+```bash
+docker build -t call-booking .
+docker run --rm -e PORT=18080 -p 127.0.0.1:18080:18080 call-booking
+```
+
+Откройте [страницу гостя](http://127.0.0.1:18080/booking) или [страницу владельца](http://127.0.0.1:18080/admin). Интерфейс и API работают через один порт. Контейнер автоматически запускается на `0.0.0.0:$PORT`. По умолчанию в образе задан порт `8080`. Для запуска внешний сервис или база данных не нужны.
+
+## Публикация и MCP
+
+1. Для входа через OAuth выполните `codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex` и подтвердите вход в браузере. Для входа по API-ключу скопируйте секцию Render из [шаблона MCP](docs/agents/hosting-mcp.toml) в `.codex/config.toml` доверенного проекта и передайте ключ через переменную окружения `RENDER_API_KEY` перед запуском Codex. [Документация Render MCP](https://render.com/docs/mcp-server)
+2. Выберите рабочее пространство Render и создайте Blueprint из ветки с `render.yaml`. Render соберёт образ из корневого `Dockerfile`, выставит `PORT` и будет проверять `/health`. Ссылка на приложение появится в карточке веб-сервиса. [Документация Render Blueprint](https://render.com/docs/blueprint-spec)
+3. Если Render недоступен, подключите секцию Railway из того же шаблона и выполните `codex mcp login railway`. Создайте сервис из ветки с корневым `Dockerfile` и сгенерируйте публичный домен в разделе **Networking**. Railway сам выставит `PORT`. [Документация Railway MCP](https://docs.railway.com/cli/mcp), [публичная сеть Railway](https://docs.railway.com/networking/public-networking)
+
+Для проверки развёрнутого приложения подставьте его адрес в `E2E_BASE_URL` и выполните `mise run test:e2e`. Тест создаёт тип встречи и запись, проверяет список владельца и ожидает HTTP `409` при записи на тот же слот.
+
+Типы встреч и бронирования хранятся в памяти одного экземпляра приложения и сбрасываются после перезапуска контейнера или нового деплоя. Для публичной демонстрации используйте тестовые имена и адреса электронной почты, поскольку список владельца доступен без авторизации.
 
 ---
 
