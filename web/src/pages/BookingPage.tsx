@@ -71,7 +71,7 @@ export default function BookingPage() {
     let active = true;
     setAvailability(null);
     setAvailabilityError("");
-    setHideEmptyDates(true);
+    setHideEmptyDates(false);
     setSelectedSlot(null);
     setIsBookingFormVisible(false);
     setConfirmation(null);
