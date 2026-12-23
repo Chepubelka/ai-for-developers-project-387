@@ -1,5 +1,5 @@
 name: OpenCode issue agent
-run-name: OpenCode · issue #${{ github.event.issue.number }} · comment ${{ github.event.comment.id }}
+run-name: 'OpenCode · issue #${{ github.event.issue.number }} · comment ${{ github.event.comment.id }}'
 
 on:
   issue_comment:
