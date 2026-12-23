@@ -83,7 +83,7 @@ export function filesChangedByPullRequest(repository, number) {
     ghApi(["--paginate", "--slurp", `repos/${repository}/pulls/${number}/files?per_page=100`]),
   )
     .flat()
-    .map((file) => file.filename);
+    .flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
 }
 
 export function assertGitConfigUnchanged(env) {
