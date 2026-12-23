@@ -57,7 +57,6 @@ export default function BookingPage() {
     };
   }, []);
 
-  // Учебная пометка для проверки построчного комментария.
   const selectedMeetingTypeId = new URLSearchParams(window.location.search).get("meetingTypeId");
   const selectedMeetingType = meetingTypes.find(
     (meetingType) => meetingType.id === selectedMeetingTypeId,
