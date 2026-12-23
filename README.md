@@ -113,12 +113,14 @@ Git-хуки hk устанавливаются в текущем клоне ко
 
 Раннер устанавливает OpenCode CLI `2.4.0`, восстанавливает 39 навыков первого проекта из закреплённого коммита `mattpocock/skills` и вызывает `opencode run` с моделью из переменной репозитория `OPENCODE_MODEL`. Если переменная пуста, используется `opencode/deepseek-v4.1-flash-free`. Агент читает `AGENTS.md` и настройки трекера, меток и домена из `docs/agents/`. Правило `external_directory` в `opencode.json` запрещает доступ файловых инструментов за пределы рабочей копии. Все профили агента запрещают shell. Профиль для документации разрешает править только `README.md`, профили ответов и авторевью работают в режиме чтения, а профили реализации и правок PR редактируют файлы, кроме защищённых.
 
-Для запуска добавьте два Actions Secrets репозитория.
+Для подключения OpenCode Console и публикации PR используются два Actions Secrets репозитория.
 
 - `OPENCODE_API_KEY` — API-ключ OpenCode Console для вызова модели. Если секрет отсутствует, для бесплатных моделей OpenCode доступна публичная квота Console.
 - `AGENT_GITHUB_TOKEN` — fine-grained PAT только для этого репозитория с правом **Read and write** для **Contents** и **Pull requests**. Воркфлоу использует его при создании ветки и PR. Чтение задачи, публикация комментариев, спецификаций и тикетов идут через `GITHUB_TOKEN`.
 
 Чтобы сменить модель для агента issues, агента правок PR, авторевью и аудита приложения, задайте переменную `OPENCODE_MODEL` в **Settings → Secrets and variables → Actions → Variables**. Укажите идентификатор в формате `provider/model`, например `opencode/hy4-flash-free`. Проверьте новую модель на запуске GitHub Actions. У бесплатных моделей есть лимиты запросов.
+
+Для OpenRouter добавьте Actions Secret `OPENROUTER_API_KEY` и выберите модель с префиксом `openrouter/`, например `openrouter/z-ai/glm-5.3:free`. Ключ передаётся только шагам OpenCode при выборе модели OpenRouter.
 
 Проверка доступа ограничена двумя минутами, задание агента — 30 минутами, а вызов OpenCode — 20 минутами. Комментарий со ссылкой на прогон появляется в issue, а журнал доступен на вкладке [Actions](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/opencode.yml).
 
@@ -159,7 +161,7 @@ Git-хуки hk устанавливаются в текущем клоне ко
 
 Решение о мерже принимает человек после успешных `CI / check` и `review`. Название итогового коммита должно соответствовать Conventional Commits и содержать номер issue; после мержа в `main` воркфлоу [Release Please](.github/workflows/release-please.yml) создаёт или обновляет release-PR. Release-PR создаётся токеном `AGENT_GITHUB_TOKEN`; без секрета воркфлоу завершается явной ошибкой, а не подменяет токен на `GITHUB_TOKEN`. Служебные метки Release Please (`autorelease: pending`) добавляются тем же токеном: для этого GitHub принимает право **Pull requests: write** или **Issues: write** ([документация](https://docs.github.com/en/rest/issues/labels#add-labels-to-an-issue)), поэтому прав **Contents** и **Pull requests** достаточно. Если в журнале Release Please появится ошибка 403 на метках, добавьте токену **Issues: Read and write**. PR, созданный `GITHUB_TOKEN`, не запускает `CI` и `review`, и обязательные проверки блокируют его мерж, а PR от PAT проходит их как обычный. Чтобы Release Please вообще мог создавать PR, включите в **Settings → Actions → General → Workflow permissions** флажок **Allow GitHub Actions to create and approve pull requests**: без него действие падает с ошибкой `GitHub Actions is not permitted to create or approve pull requests`.
 
-Авторевью использует `OPENCODE_MODEL`, CLI `2.4.0` и секрет `OPENCODE_API_KEY` для доступа к OpenCode Console, как и агент для issues.
+Авторевью использует `OPENCODE_MODEL`, CLI `2.4.0` и ключ выбранного провайдера, как и агент для issues.
 
 ## Независимая браузерная проверка pull request
 
@@ -179,7 +181,7 @@ node .github/scripts/verify-browser-artifact.mjs <номер PR>
 
 [Application audit](.github/workflows/app-audit.yml) запускается из `main` ежедневно в 06:23 UTC (09:23 по Москве). Один аудит может выполняться одновременно, в том числе при ручном запуске. Задание ограничено 20 минутами, вызов OpenCode — 10 минутами.
 
-В режиме `live` раннер берёт адрес приложения из переменной репозитория `APP_URL` (**Settings → Secrets and variables → Actions → Variables**) и проверяет `GET /health` и `GET /booking`. OpenCode получает отчёт и список открытых и закрытых issues, отмечает совпадения и передаёт новые находки на публикацию. Раннер использует встроенный `GITHUB_TOKEN` с правом `issues: write` и перед созданием повторно проверяет стабильный идентификатор находки в описаниях issues. Модель выбирается через `OPENCODE_MODEL` и использует `OPENCODE_API_KEY` для доступа к OpenCode Console.
+В режиме `live` раннер берёт адрес приложения из переменной репозитория `APP_URL` (**Settings → Secrets and variables → Actions → Variables**) и проверяет `GET /health` и `GET /booking`. OpenCode получает отчёт и список открытых и закрытых issues, отмечает совпадения и передаёт новые находки на публикацию. Раннер использует встроенный `GITHUB_TOKEN` с правом `issues: write` и перед созданием повторно проверяет стабильный идентификатор находки в описаниях issues. Модель выбирается через `OPENCODE_MODEL` и использует ключ выбранного провайдера.
 
 Для ручной проверки откройте **Actions → Application audit → Run workflow**, выберите ветку `main` и режим `live`. Если реальных находок нет, дважды запустите режим `training`. Он передаёт агенту один и тот же симулированный сбой и создаёт issue с префиксом `[Учебный аудит]`. В сводке первого прогона появится `created`, второй покажет `existing` со ссылкой на тот же issue.
 

@@ -260,7 +260,7 @@ test("the implementation PR body follows the template and closes the specificati
 
 const job = (workflow, name) => workflow.jobs[name];
 
-test("OpenCode workflows select the repository model with a free default", async () => {
+test("OpenCode workflows select the repository model and scope its OpenRouter key", async () => {
   const modelSetting = "${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}";
   const invocations = [
     ["app-audit.yml", "audit", "Ask OpenCode to triage the report"],
@@ -276,6 +276,11 @@ test("OpenCode workflows select the repository model with a free default", async
     const model =
       step.env?.OPENCODE_MODEL ?? selectedJob.env?.OPENCODE_MODEL ?? workflow.env?.OPENCODE_MODEL;
     assert.equal(model, modelSetting, file);
+    assert.equal(
+      step.env?.OPENROUTER_API_KEY,
+      "${{ startsWith(vars.OPENCODE_MODEL, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}",
+      file,
+    );
     assert.match(step.run, /opencode --standalone run --model "\$OPENCODE_MODEL"/, file);
   }
 });
