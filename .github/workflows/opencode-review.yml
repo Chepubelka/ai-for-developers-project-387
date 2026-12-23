@@ -84,13 +84,10 @@ jobs:
 
       - name: Run independent review
         timeout-minutes: 10
-        working-directory: pr
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
-          if [[ "$TOOLS" != "$GITHUB_WORKSPACE/pr" ]]; then
-            cp "$TOOLS/opencode.json" opencode.json
-          fi
+          cd "$TOOLS"
           {
             cat <<'EOF'
           Вы независимый ревьюер pull request. Вы не писали этот код и не можете менять репозиторий.
