@@ -157,12 +157,17 @@ jobs:
         run: node .github/scripts/implement-spec.mjs prepare
 
       - name: Record the git configuration
-        run: echo "GIT_CONFIG_SHA=$(sha256sum "$(git rev-parse --absolute-git-dir)/config" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+        run: |
+          echo "GIT_CONFIG_SHA=$(sha256sum "$(git rev-parse --absolute-git-dir)/config" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          if [[ "$MODE" == implement-spec ]]; then
+            # Keep the publisher and its dependency outside the checkout OpenCode edits.
+            mkdir -p "$RUNNER_TEMP/implement-tools"
+            cp .github/scripts/{implement-spec,agent-lib}.mjs "$RUNNER_TEMP/implement-tools/"
+          fi
 
       - name: Run OpenCode
         timeout-minutes: 20
         env:
-          GH_TOKEN: ${{ github.token }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           if [[ -z "$OPENCODE_API_KEY" ]]; then
@@ -323,7 +328,7 @@ jobs:
             echo '::error::Set the AGENT_GITHUB_TOKEN repository secret.'
             exit 1
           fi
-          node .github/scripts/implement-spec.mjs publish
+          node "$RUNNER_TEMP/implement-tools/implement-spec.mjs" publish
 
       - name: Comment on the issue
         if: always() && !cancelled()
