@@ -6,6 +6,7 @@
     "generate": "pnpm --filter @call-booking/contract generate && pnpm --filter @call-booking/web generate:sdk"
   },
   "devDependencies": {
+    "@actions/expressions": "0.3.62",
     "@playwright/test": "1.66.1",
     "yaml": "2.9.1"
   }

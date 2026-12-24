@@ -120,7 +120,7 @@ Git-хуки hk устанавливаются в текущем клоне ко
 
 Чтобы сменить модель для агента issues, агента правок PR, авторевью и аудита приложения, задайте переменную `OPENCODE_MODEL` в **Settings → Secrets and variables → Actions → Variables**. Укажите идентификатор в формате `provider/model`, например `opencode/hy4-flash-free`. Проверьте новую модель на запуске GitHub Actions. У бесплатных моделей есть лимиты запросов.
 
-Для OpenRouter добавьте Actions Secret `OPENROUTER_API_KEY` и выберите модель с префиксом `openrouter/`, например `openrouter/z-ai/glm-5.3:free`. Ключ передаётся только шагам OpenCode при выборе модели OpenRouter.
+Для OpenRouter добавьте Actions Secret `OPENROUTER_API_KEY` и выберите модель с префиксом `openrouter/`, например бесплатный маршрутизатор `openrouter/openrouter/free`. Ключ передаётся только шагам OpenCode при выборе модели OpenRouter.
 
 Проверка доступа ограничена двумя минутами, задание агента — 30 минутами, а вызов OpenCode — 20 минутами. Комментарий со ссылкой на прогон появляется в issue, а журнал доступен на вкладке [Actions](https://github.com/Chepubelka/ai-for-developers-project-387/actions/workflows/opencode.yml).
 

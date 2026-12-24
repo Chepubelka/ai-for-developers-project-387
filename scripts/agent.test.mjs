@@ -6,6 +6,7 @@ import { chmod, copyFile, mkdtemp, readFile, writeFile, mkdir } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { data, Evaluator, Lexer, Parser } from "@actions/expressions";
 import { parse } from "yaml";
 import {
   changedPaths,
@@ -276,11 +277,33 @@ test("OpenCode workflows select the repository model and scope its OpenRouter ke
     const model =
       step.env?.OPENCODE_MODEL ?? selectedJob.env?.OPENCODE_MODEL ?? workflow.env?.OPENCODE_MODEL;
     assert.equal(model, modelSetting, file);
-    assert.equal(
-      step.env?.OPENROUTER_API_KEY,
-      "${{ startsWith(vars.OPENCODE_MODEL, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}",
-      file,
-    );
+    const keyExpression = step.env?.OPENROUTER_API_KEY;
+    assert.match(keyExpression, /^\$\{\{.+\}\}$/u, file);
+    const lexer = new Lexer(keyExpression.slice(3, -2));
+    const expression = new Parser(lexer.lex().tokens, ["vars", "secrets"], []).parse();
+    for (const [selectedModel, secret, expected] of [
+      ["openrouter/openrouter/free", "test-key", "test-key"],
+      ["openrouter/openrouter/free", undefined, ""],
+      ["opencode/hy4-flash-free", "test-key", ""],
+      ["", undefined, ""],
+    ]) {
+      const vars = new data.Dictionary({
+        key: "OPENCODE_MODEL",
+        value: new data.StringData(selectedModel),
+      });
+      const secrets = new data.Dictionary();
+      if (secret) secrets.add("OPENROUTER_API_KEY", new data.StringData(secret));
+      const context = new data.Dictionary(
+        { key: "vars", value: vars },
+        { key: "secrets", value: secrets },
+      );
+      const result = new Evaluator(expression, context).evaluate();
+      assert.equal(
+        result.coerceString(),
+        expected,
+        `${file} (model: ${selectedModel || "default"})`,
+      );
+    }
     assert.match(step.run, /opencode --standalone run --model "\$OPENCODE_MODEL"/, file);
   }
 });
