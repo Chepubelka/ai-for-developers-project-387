@@ -187,6 +187,15 @@ node .github/scripts/verify-browser-artifact.mjs <номер PR>
 
 На странице каждого запуска в разделе **Artifacts** хранится `application-audit` с отчётом `report.json`, ответом `agent-answer.md`, событиями OpenCode `opencode.jsonl` и итогом публикации `publication.json`. Срок хранения артефакта — 30 дней. Файлы отчёта создаются во временной папке раннера.
 
+### Результаты учебного аудита
+
+24 декабря 2026 года два ручных прогона из `main` с моделью `openrouter/openrouter/free` проверили публикацию одной и той же учебной находки `training-health`: симулированного HTTP 503 на `/health`. В обоих артефактах сверены отчёт, ответ и события OpenCode, а также результат публикации.
+
+- [Первый прогон](https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51471658017) ([артефакт](https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51471658017/artifacts/17721597154)). OpenCode вернул `existingIssue: null`, а шаг публикации вернул `created` и создал [учебный issue #41](https://github.com/Chepubelka/ai-for-developers-project-387/issues/41).
+- [Второй прогон](https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51472008455) ([артефакт](https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51472008455/artifacts/17721521278)). OpenCode вернул `existingIssue: 41`, а шаг публикации вернул `existing` и сослался на тот же issue.
+
+В первом резюме OpenCode указал HTTP 53 вместо HTTP 503, а во втором добавил текст вокруг JSON. Оба структурированных решения совпали с результатами публикации. Раннер взял код HTTP из отчёта и при втором прогоне нашёл #41 по маркеру `training-health`, поэтому дубликат не появился.
+
 ### Выводы о работе агента
 
 Я уточнил инструкцию агенту: он получает и открытые, и закрытые issues и сначала ищет совпадение по идентификатору находки. Я добавил повторную проверку идентификатора в шаг публикации, чтобы защита от дублей не зависела от формулировки ответа модели. После авторевью уточнил правила для учебных issues: они участвуют только в учебном режиме. Так учебная демонстрация не скрывает реальный сбой.
