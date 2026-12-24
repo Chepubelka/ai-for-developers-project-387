@@ -64,6 +64,7 @@ jobs:
         env:
           OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENROUTER_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/audit-agent"
           cd "$RUNNER_TEMP/audit-agent"

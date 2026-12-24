@@ -169,6 +169,7 @@ jobs:
         timeout-minutes: 20
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENROUTER_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
         run: |
           if [[ -z "$OPENCODE_API_KEY" ]]; then
             echo 'OPENCODE_API_KEY is not configured. Using OpenCode without a Console API key.'

@@ -102,6 +102,7 @@ jobs:
         working-directory: pr
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENROUTER_API_KEY: ${{ startsWith(vars.OPENCODE_MODEL, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
         run: |
           {
             cat <<'EOF2'
