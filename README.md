@@ -187,6 +187,14 @@ node .github/scripts/verify-browser-artifact.mjs <номер PR>
 
 На странице каждого запуска в разделе **Artifacts** хранится `application-audit` с отчётом `report.json`, ответом `agent-answer.md`, событиями OpenCode `opencode.jsonl` и итогом публикации `publication.json`. Срок хранения артефакта — 30 дней. Файлы отчёта создаются во временной папке раннера.
 
+### Результаты учебного аудита
+
+24 декабря 2026 оба ручных запуска прошли из main в режиме training с моделью `openrouter/openrouter/free`. В обоих артефактах сверены `report.json`, `agent-answer.md`, `opencode.jsonl` и `publication.json`. Отчёты содержат одинаковую симулированную находку `training-health` для `/health` (HTTP 503). Добавь две строки со ссылками и результатами:
+- Первый прогон https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51471658017 и его артефакт https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51471658017/artifacts/17721597154. OpenCode вернул `existingIssue: null`, публикация `created` создала [Учебный аудит] https://github.com/Chepubelka/ai-for-developers-project-387/issues/41.
+- Второй прогон https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51472008455 и его артефакт https://github.com/Chepubelka/ai-for-developers-project-387/actions/runs/51472008455/artifacts/17721521278. OpenCode вернул `existingIssue: 41`, публикация `existing` сослалась на тот же issue #41, дубликат не создан.
+
+Добавь краткий вывод по наблюдениям. В первом текстовом резюме модель написала HTTP 53 вместо HTTP 503, а во втором добавила пояснение вокруг JSON. Структурированные решения в обоих случаях верны. Раннер взял код HTTP из отчёта и при повторной публикации нашёл закрытый или открытый issue по стабильному маркеру `training-health`. Укажи, что #41 на момент проверки открыт, если упоминаешь его состояние. Все пять URL оставь кликабельными.
+
 ### Выводы о работе агента
 
 Я уточнил инструкцию агенту: он получает и открытые, и закрытые issues и сначала ищет совпадение по идентификатору находки. Я добавил повторную проверку идентификатора в шаг публикации, чтобы защита от дублей не зависела от формулировки ответа модели. После авторевью уточнил правила для учебных issues: они участвуют только в учебном режиме. Так учебная демонстрация не скрывает реальный сбой.
